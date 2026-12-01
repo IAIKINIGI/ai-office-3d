@@ -1,0 +1,30 @@
+{
+  "flower": {
+    "glb": "assets/characters/holly-flower-body.glb",
+    "bytes": 4636784,
+    "triangles": 91831,
+    "height_m": 1.664,
+    "heads_tall": 7.94,
+    "bust_width_m": 0.366,
+    "bust_front_y": -0.249,
+    "waist_width_m": 0.205,
+    "hip_width_m": 0.355,
+    "idle_sole_z": -0.0099,
+    "sit_sole_z": -0.0024,
+    "walk_sole_z": 0.0
+  },
+  "prince": {
+    "glb": "assets/characters/holly-prince-body.glb",
+    "bytes": 4641884,
+    "triangles": 91390,
+    "height_m": 1.65,
+    "heads_tall": 7.88,
+    "bust_width_m": 0.37,
+    "bust_front_y": -0.264,
+    "waist_width_m": 0.188,
+    "hip_width_m": 0.34,
+    "idle_sole_z": -0.0099,
+    "sit_sole_z": -0.0024,
+    "walk_sole_z": 0.0
+  }
+}
