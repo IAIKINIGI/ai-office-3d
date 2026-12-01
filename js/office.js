@@ -570,14 +570,29 @@ S.FLOORS.forEach((f, idx) => {
     // reception desk
     S.box(4, 1.1, 1.2, S.deskMat, 0, 0.55, 3.5, g);
     S.box(3.5, 0.08, 0.9, S.E(0x00f0ff, 1.2), 0, 1.15, 3.5, g);
-    // Four desks behind the meeting table. The table, chairs, and screen stay.
+    // Four desks on the open floor behind the meeting table. Local Z is
+    // scaled by TOWER_FD/FD (8/14) in the world. The back chairs end at
+    // z=-2.65. A desk centred at -5.85 puts the sitter's back about 1.0 m
+    // (world) clear of those chairs, and the desktop stops short of the
+    // rear wall. Centres are 5.6 apart so the 2.6 m desks have about 1.1 m
+    // of world gap between them.
     const crew = f.people || [];
-    const spots = [-6.2, -2.1, 2.1, 6.2];
+    const spots = [-8.4, -2.8, 2.8, 8.4];
     const neons = [0x7fe3ff, 0xfcee0a, 0xff5fa2, 0x39ff14];
     crew.forEach((name, i) => {
       if (i >= spots.length) return;
-      S.workstation(g, spots[i], -4.35, S.colors[i % S.colors.length], name, f, neons[i]);
+      S.workstation(g, spots[i], -5.85, S.colors[i % S.colors.length], name, f, neons[i]);
     });
+    // Street camera does not draw the room-layer lights. Three short lights
+    // stay on the camera layer and die inside this storey.
+    const hallLight = (color, intensity, dist, x, y, z) => {
+      const L = new S.THREE.PointLight(color, intensity, dist, 2);
+      L.position.set(x, y, z);
+      g.add(L);
+    };
+    hallLight(0xfff1e2, 22, 9, -4.5, 2.2, -4.8);
+    hallLight(0xfff1e2, 22, 9, 4.5, 2.2, -4.8);
+    hallLight(0xe7f2ff, 16, 11, 0, 2.5, 0.2);
   } else if (f.id === 'hb') {
     const ppl = f.people || [];
     const named = (n) => ppl.find(p => {

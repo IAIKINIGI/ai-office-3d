@@ -2117,6 +2117,78 @@ S.dressHolly = function dressHolly(model) {
     });
     o.material = Array.isArray(o.material) ? next : next[0];
   });
+  // The jacket hem ends near y=1.01 and the trousers near y=0.94, so a band of
+  // skin shows. A shell of those skin vertices, pushed out a centimetre and
+  // sharing the body's skeleton, stays tucked through Idle, Walk and Sit.
+  // The old spine box did not follow this bind space.
+  const shells = [];
+  model.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    if (!/skin|body/i.test(o.name || '')) return;
+    const shell = S.hollyWaistShell(o, 0.84, 1.16, 0.016);
+    if (shell) shells.push(shell);
+  });
+  shells.forEach(shell => {
+    shell.layers.enable(S.LAYER_ROOM);
+    if (S.LAYER_HB != null) shell.layers.enable(S.LAYER_HB);
+  });
+};
+
+
+S.hollyWaistShell = function hollyWaistShell(mesh, y0, y1, push) {
+  const g = mesh.geometry;
+  const pos = g.attributes.position;
+  const nrm = g.attributes.normal;
+  const si = g.attributes.skinIndex;
+  const sw = g.attributes.skinWeight;
+  const idx = g.index;
+  if (!pos || !nrm || !si || !sw || !idx) return null;
+  const map = new Map();
+  const order = [];
+  const tris = [];
+  const use = (i) => {
+    let k = map.get(i);
+    if (k == null) {
+      k = order.length;
+      map.set(i, k);
+      order.push(i);
+    }
+    return k;
+  };
+  for (let t = 0; t < idx.count; t += 3) {
+    const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2);
+    const mid = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+    if (mid < y0 || mid > y1) continue;
+    tris.push(use(a), use(b), use(c));
+  }
+  if (!tris.length) return null;
+  const p = new Float32Array(order.length * 3);
+  const nn = new Float32Array(order.length * 3);
+  const sI = new Uint16Array(order.length * 4);
+  const sW = new Float32Array(order.length * 4);
+  order.forEach((i, k) => {
+    const nx = nrm.getX(i), ny = nrm.getY(i), nz = nrm.getZ(i);
+    p[k * 3] = pos.getX(i) + nx * push;
+    p[k * 3 + 1] = pos.getY(i) + ny * push;
+    p[k * 3 + 2] = pos.getZ(i) + nz * push;
+    nn[k * 3] = nx; nn[k * 3 + 1] = ny; nn[k * 3 + 2] = nz;
+    sI[k * 4] = si.getX(i); sI[k * 4 + 1] = si.getY(i); sI[k * 4 + 2] = si.getZ(i); sI[k * 4 + 3] = si.getW(i);
+    sW[k * 4] = sw.getX(i); sW[k * 4 + 1] = sw.getY(i); sW[k * 4 + 2] = sw.getZ(i); sW[k * 4 + 3] = sw.getW(i);
+  });
+  const geo = new S.THREE.BufferGeometry();
+  geo.setAttribute('position', new S.THREE.BufferAttribute(p, 3));
+  geo.setAttribute('normal', new S.THREE.BufferAttribute(nn, 3));
+  geo.setAttribute('skinIndex', new S.THREE.Uint16BufferAttribute(sI, 4));
+  geo.setAttribute('skinWeight', new S.THREE.BufferAttribute(sW, 4));
+  geo.setIndex(tris);
+  const mat = new S.THREE.MeshStandardMaterial({ color: 0x243044, roughness: 0.62, metalness: 0.04 });
+  const shell = new S.THREE.SkinnedMesh(geo, mat);
+  shell.name = 'holly-tuck';
+  shell.frustumCulled = false;
+  shell.castShadow = shell.receiveShadow = false;
+  mesh.parent.add(shell);
+  shell.bind(mesh.skeleton, mesh.bindMatrix);
+  return shell;
 };
 
 

@@ -10,7 +10,7 @@ What this pass changes, on Holly's copy only:
 
 - Sheer jacket materials (Sheer, SheerSleeve, CupShield) are forced opaque and tinted ivory, so the chest panels are cloth rather than see-through.
 - The grey/orange armour is tinted plum and brass. The black latex trousers are tinted navy. Red neon becomes a cool trim.
-- A plain waist box parented to the spine covers the midriff gap. It is not a modeled garment.
+- The midriff is covered by an opaque navy shell built from the body's own waist vertices (about y 0.84–1.16), pushed out 16 mm and bound to the same skeleton, so it stays tucked in Idle, Walk and Sit and reads as the trousers continuing under the jacket. It is not a new sculpted coat. A spine-parented box was tried first and did not follow the bind pose. An ivory version of this shell still looked like bare skin, so it is navy.
 - Hailey's file, jacket, and black pants are not edited.
 
 This is a palette and coverage pass on the existing jacket mesh, not a newly sculpted office coat. The face and body are still the japan-young-woman reference. The neck is not lengthened.
