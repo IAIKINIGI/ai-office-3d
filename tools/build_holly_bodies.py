@@ -1101,6 +1101,468 @@ def measure_shell(shell):
     }
 
 
+def _superellipse_point(cx, cy, rx, ry, ang, n=4.0):
+    """Point on a squircle. rx/ry already include the margin that clears the box corners."""
+    c = math.cos(ang)
+    s = math.sin(ang)
+    acc = abs(c / rx) ** n + abs(s / ry) ** n
+    t = acc ** (-1.0 / n)
+    return cx + t * c, cy + t * s
+
+
+def _slice_bounds(shell):
+    buckets = {}
+    for v in shell.data.vertices:
+        k = int(round(v.co.z * 50))
+        buckets.setdefault(k, []).append(v.co)
+    out = {}
+    for k, pts in buckets.items():
+        xs = [p.x for p in pts]
+        ys = [p.y for p in pts]
+        out[k] = ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5,
+                  (max(xs) - min(xs)) * 0.5, (max(ys) - min(ys)) * 0.5)
+    return out
+
+
+def push_outside(obj, shell, gap=0.008):
+    """Move cover verts that dipped inside the old shell back out. Does not edit the shell."""
+    from mathutils.bvhtree import BVHTree
+
+    deps = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(shell, deps)
+    probe = Vector((1.5, 0.0, 0.9))
+    loc, normal, _idx, _dist = bvh.find_nearest(probe)
+    if normal is None:
+        log("push_outside: no bvh hit")
+        return 0
+    outward = 1.0 if (probe - loc).dot(normal) >= 0.0 else -1.0
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    moved = 0
+    for v in bm.verts:
+        loc, normal, _idx, _dist = bvh.find_nearest(v.co)
+        if loc is None:
+            continue
+        side = (v.co - loc).dot(normal) * outward
+        if side < gap:
+            v.co = loc + normal * outward * gap
+            moved += 1
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    log(f"pushed {moved} cover verts out to {gap:.3f} m")
+    return moved
+
+
+def _contain_radii(rx_box, ry_box, margin=0.012, power=4.0):
+    rx = max(rx_box + margin, 0.03)
+    ry = max(ry_box + margin, 0.025)
+    ang = math.atan2(max(ry_box, 0.001), max(rx_box, 0.001))
+    for _ in range(6):
+        x, y = _superellipse_point(0.0, 0.0, rx, ry, ang, power)
+        if abs(x) >= rx_box + margin * 0.4 and abs(y) >= ry_box + margin * 0.4:
+            return rx, ry
+        rx *= 1.06
+        ry *= 1.06
+    return rx, ry
+
+
+def _ring_from_pts(pts, power=4.0):
+    xs = [p.x for p in pts]
+    ys = [p.y for p in pts]
+    cx = (min(xs) + max(xs)) * 0.5
+    cy = (min(ys) + max(ys)) * 0.5
+    rx, ry = _contain_radii((max(xs) - min(xs)) * 0.5, (max(ys) - min(ys)) * 0.5, 0.012, power)
+    z = sum(p.z for p in pts) / len(pts)
+    ring = []
+    for i in range(28):
+        ang = math.tau * i / 28
+        x, y = _superellipse_point(cx, cy, rx, ry, ang, power)
+        ring.append(Vector((x, y, z)))
+    return ring
+
+
+def _band_bounds(obj, z0, dz=0.02):
+    pts = [v.co for v in obj.data.vertices if abs(v.co.z - z0) < dz and abs(v.co.x) < 0.22]
+    if len(pts) < 8:
+        return None
+    xs = [p.x for p in pts]
+    ys = [p.y for p in pts]
+    return ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5,
+            (max(xs) - min(xs)) * 0.5, (max(ys) - min(ys)) * 0.5)
+
+
+def _reshape_hips(obj):
+    """Turn the pelvis block into a smooth flare between the waist and the thighs."""
+    waist = _band_bounds(obj, 1.08)
+    thigh = _band_bounds(obj, 0.62)
+    if not waist or not thigh:
+        log("hip reshape skipped, missing band")
+        return
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    for v in bm.verts:
+        z = v.co.z
+        # Arms hang through this band. Leave them alone.
+        if abs(v.co.x) > 0.18 or not (0.78 <= z <= 1.04):
+            continue
+        t = (z - 0.78) / 0.26
+        flare = math.sin(t * math.pi)
+        cx = waist[0] * t + thigh[0] * (1.0 - t)
+        cy = waist[1] * t + thigh[1] * (1.0 - t)
+        rx = (waist[2] * t + thigh[2] * (1.0 - t)) * (1.0 + 0.18 * flare)
+        ry = (waist[3] * t + thigh[3] * (1.0 - t)) * (1.0 + 0.10 * flare)
+        dx = v.co.x - cx
+        dy = v.co.y - cy
+        # How close this point is to a corner of its own cross-section.
+        u = abs(dx) / max(rx, 1e-4)
+        w = abs(dy) / max(ry, 1e-4)
+        pull = 1.0 - 0.18 * max(0.0, u + w - 1.05)
+        if abs(dx) > rx:
+            v.co.x = cx + math.copysign(rx * pull, dx)
+        if abs(dy) > ry:
+            v.co.y = cy + math.copysign(ry * pull, dy)
+    hip = [v for v in bm.verts if 0.78 < v.co.z < 1.04]
+    bmesh.ops.smooth_vert(bm, verts=hip, factor=0.45, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    log("hips reshaped")
+
+
+def cover_unitard(shell, arm):
+    """Copy of the v3 shell, thickened and smoothed. The source object is not edited."""
+    cover = shell.copy()
+    cover.data = shell.data.copy()
+    cover.name = "Holly_Cover"
+    link(cover)
+    bm = bmesh.new()
+    bm.from_mesh(cover.data)
+    bm.normal_update()
+    for v in bm.verts:
+        v.co += v.normal * 0.010
+    hip = [v for v in bm.verts if 0.74 < v.co.z < 1.06]
+    for _ in range(8):
+        bmesh.ops.smooth_vert(bm, verts=hip, factor=0.65, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    # Fill the crotch valley on this cover only. Do not pinch it shut.
+    front, back = {}, {}
+    for v in bm.verts:
+        if 0.05 < abs(v.co.x) < 0.14 and 0.72 < v.co.z < 1.00:
+            key = int(round(v.co.z * 40))
+            (front if v.co.y < 0 else back).setdefault(key, []).append(v.co.y)
+    for v in bm.verts:
+        if abs(v.co.x) > 0.045 or not (0.72 < v.co.z < 1.00):
+            continue
+        key = int(round(v.co.z * 40))
+        if v.co.y <= 0.01:
+            ys = front.get(key) or front.get(key - 1)
+            if ys:
+                v.co.y = min(v.co.y, min(ys) - 0.004)
+        if v.co.y >= -0.01:
+            ys = back.get(key) or back.get(key - 1)
+            if ys:
+                v.co.y = max(v.co.y, max(ys) + 0.004)
+    shoulder = [v for v in bm.verts if 1.22 < v.co.z < 1.36 and abs(v.co.x) > 0.06]
+    if shoulder:
+        bmesh.ops.smooth_vert(bm, verts=shoulder, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        bmesh.ops.smooth_vert(bm, verts=shoulder, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bm.to_mesh(cover.data)
+    bm.free()
+    _reshape_hips(cover)
+    for v in cover.data.vertices:
+        if v.co.z < 0.01:
+            v.co.z = 0.0
+    cover.data.update()
+    seal(cover)
+    fix_back_normals(cover)
+    n_open = boundary_count(cover)
+    log(f"cover verts {len(cover.data.vertices)} faces {len(cover.data.polygons)} open_edges {n_open}")
+    if n_open:
+        raise RuntimeError(f"cover unitard is open ({n_open} boundary edges)")
+    return cover
+
+
+def transfer_weights(src, dst, arm):
+    """Copy skin weights from the v3 shell onto the cover, then bind the same armature."""
+    from mathutils.kdtree import KDTree
+
+    kd = KDTree(len(src.data.vertices))
+    for i, v in enumerate(src.data.vertices):
+        kd.insert(v.co, i)
+    kd.balance()
+    names = [vg.name for vg in src.vertex_groups]
+    groups = {name: dst.vertex_groups.new(name=name) for name in names}
+    src_groups = {vg.index: vg.name for vg in src.vertex_groups}
+    for v in dst.data.vertices:
+        _co, idx, _dist = kd.find(v.co)
+        weights = {}
+        for item in src.data.vertices[idx].groups:
+            name = src_groups.get(item.group)
+            if name:
+                weights[name] = item.weight
+        total = sum(weights.values())
+        if total <= 1e-6:
+            weights = {"mixamorig:Hips": 1.0}
+            total = 1.0
+        for name, weight in weights.items():
+            groups[name].add([v.index], weight / total, "REPLACE")
+    add_armature(dst, arm)
+    log(f"cover groups {len(dst.vertex_groups)}")
+
+
+def tube(name, pts, radius, n=12):
+    circles = []
+    for i, p in enumerate(pts):
+        if i == 0:
+            tang = pts[1] - pts[0]
+        elif i == len(pts) - 1:
+            tang = pts[-1] - pts[-2]
+        else:
+            tang = pts[i + 1] - pts[i - 1]
+        circles.append(ring_axis(p, tang, radius, radius * 0.82, n))
+    return mesh_from_bm(name, _loft(circles))
+
+
+def fuse_hair(parts, name, mat, arm):
+    """Weld the locks into one volume so they stop reading as separate sticks."""
+    obj = join_objs(parts, name)
+    activate(obj)
+    obj.data.remesh_voxel_size = 0.0085
+    obj.data.remesh_voxel_adaptivity = 0.0
+    bpy.ops.object.voxel_remesh()
+    assign_mat(obj, mat)
+    parent_to_head(obj, arm)
+    log(f"fused {name} verts {len(obj.data.vertices)}")
+    return obj
+
+
+def parent_to_head(obj, arm):
+    """Parent the hair object to the head bone in rest pose. No second armature deform."""
+    arm.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    world = obj.matrix_world.copy()
+    obj.parent = arm
+    obj.parent_type = "BONE"
+    obj.parent_bone = "mixamorig:Head"
+    bone_world = arm.matrix_world @ arm.data.bones["mixamorig:Head"].matrix_local
+    obj.matrix_parent_inverse = bone_world.inverted()
+    obj.matrix_world = world
+
+
+def scalp_volume(name, bare_forehead):
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=18, radius=1.0)
+    for v in bm.verts:
+        v.co.x = v.co.x * 0.102 - 0.016
+        v.co.y = v.co.y * 0.108 + 0.012
+        v.co.z = v.co.z * 0.108 + 1.528
+    drop = []
+    y_cut = 0.015 if bare_forehead else -0.035
+    for v in bm.verts:
+        if v.co.z < 1.44 or (v.co.y < y_cut and v.co.z < 1.60):
+            drop.append(v)
+    bmesh.ops.delete(bm, geom=list({v.index: v for v in drop}.values()), context="VERTS")
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    obj = mesh_from_bm(name, bm)
+    activate(obj)
+    mod = obj.modifiers.new("Thick", "SOLIDIFY")
+    mod.thickness = 0.010
+    mod.offset = 1.0
+    mod.use_rim = True
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    return obj
+
+
+def build_halfup_cover(arm, hmat, cmat):
+    """Half-up with volume: parted bangs over the blonde, layers to the shoulders, claw at the back."""
+    parts = []
+    cap = scalp_volume("Holly_Cap", False)
+    parts.append(cap)
+    # Overlapping locks, not a flat card. They sit in front of the blonde.
+    for sign in (-1.0, 1.0):
+        for i in range(6):
+            x = sign * (0.012 + i * 0.020)
+            start = Vector((x * 0.7, -0.05, 1.63))
+            mid = Vector((x, -0.12, 1.56))
+            end = Vector((x, -0.140, 1.555))
+            parts.append(tube(f"Holly_Bang{sign}{i}", [start, mid, end], 0.014))
+    # Length behind the shoulders, not bars in front of the face.
+    for sign in (-1.0, 1.0):
+        for k, xoff in enumerate((0.06, 0.10)):
+            start = Vector((sign * xoff, 0.04, 1.52))
+            mid = Vector((sign * (xoff + 0.015), 0.07, 1.34))
+            end = Vector((sign * 0.07, 0.05, 1.14))
+            parts.append(tube(f"Holly_Side{sign}{k}", [start, mid, end], 0.018))
+    gather = Vector((-0.016, 0.140, 1.520))
+    for i in range(6):
+        x = -0.06 + i * 0.024
+        start = gather + Vector((x * 0.3, 0.0, 0.01))
+        mid = Vector((x * 0.7, 0.145, 1.34))
+        end = Vector((x * 0.5, 0.11, 1.16))
+        parts.append(tube(f"Holly_Back{i}", [start, mid, end], 0.022))
+    claw_at = Vector((-0.016, 0.150, 1.520))
+
+    def claw_uv(u, v):
+        ang = -0.9 + u * 1.8
+        return claw_at + Vector((math.sin(ang) * 0.036, math.cos(ang) * 0.008, (v - 0.5) * 0.022))
+
+    claw = sheet("Holly_ClawClip", claw_uv, 14, 4, 0.012)
+    assign_mat(claw, cmat)
+    parent_to_head(claw, arm)
+    hair = fuse_hair(parts, "Holly_Hair", hmat, arm)
+    return [hair, claw]
+
+
+def build_ponytail_cover(arm, hmat, rmat):
+    """Low ponytail. A short dark fringe covers the blonde; the center of the forehead stays open below it."""
+    parts = [scalp_volume("Holly_Cap", True)]
+    # Light fringe of short locks. It is only there to cover the blonde.
+    for sign in (-1.0, 1.0):
+        for i in range(5):
+            x = sign * (0.012 + i * 0.022)
+            start = Vector((x * 0.6, -0.04, 1.62))
+            end = Vector((x, -0.145, 1.54))
+            parts.append(tube(f"Holly_Fringe{sign}{i}", [start, end], 0.012))
+    for sign in (-1.0, 1.0):
+        start = Vector((sign * 0.07, 0.02, 1.56))
+        mid = Vector((sign * 0.09, 0.07, 1.48))
+        end = Vector((-0.01, 0.11, 1.44))
+        parts.append(tube(f"Holly_Sweep{sign}", [start, mid, end], 0.016))
+    nape = Vector((-0.015, 0.205, 1.440))
+    for i in range(7):
+        x = -0.09 + i * 0.030
+        start = Vector((x, 0.210, 1.560))
+        mid = Vector((x * 0.45, 0.200, 1.490))
+        parts.append(tube(f"Holly_Crown{i}", [start, mid, nape], 0.018))
+    for i in range(6):
+        x = (i - 2.5) * 0.008
+        yb = 0.006 * ((i % 3) - 1)
+        pts = [
+            nape + Vector((x, yb, 0.0)),
+            nape + Vector((x * 0.8, 0.012 + yb, -0.10)),
+            nape + Vector((x * 0.45, 0.018 + yb * 0.5, -0.22)),
+        ]
+        parts.append(tube(f"Holly_Tail{i}", pts, 0.011))
+    for i, side in enumerate((-1.0, 1.0)):
+        loop = []
+        for s in range(8):
+            ang = s / 7.0 * math.pi
+            loop.append(nape + Vector((
+                side * (0.012 + math.sin(ang) * 0.022),
+                0.016,
+                0.014 + math.cos(ang) * 0.018,
+            )))
+        parts.append(tube(f"Holly_Bow{i}", loop, 0.006))
+        parts.append(tube(
+            f"Holly_BowTail{i}",
+            [nape + Vector((side * 0.014, 0.014, 0.0)), nape + Vector((side * 0.016, 0.016, -0.05))],
+            0.005,
+        ))
+    bows = [obj for obj in parts if obj.name.startswith("Holly_Bow")]
+    hair_parts = [obj for obj in parts if obj not in bows]
+    for obj in bows:
+        assign_mat(obj, rmat)
+        parent_to_head(obj, arm)
+    hair = fuse_hair(hair_parts, "Holly_Hair", hmat, arm)
+    return [hair, *bows]
+
+
+def retire(obj):
+    """Hide an old preview mesh. The verts stay in the file; they are not deleted."""
+    obj.name = "Hidden_" + obj.name
+    obj.hide_set(True)
+    obj.hide_render = True
+    obj.hide_viewport = True
+
+
+def unlink_retired():
+    for obj in list(bpy.data.objects):
+        if obj.name.startswith("Hidden_"):
+            for col in list(obj.users_collection):
+                col.objects.unlink(obj)
+
+
+def build_cover_look(key, spec, v3_path):
+    log(f"==== cover {key} from {v3_path} ====")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=v3_path)
+    arm = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
+    shell = bpy.data.objects["Holly_Shell"]
+    head = bpy.data.objects["Holly_Head"]
+    hands = bpy.data.objects["Holly_Hands"]
+    cover = cover_unitard(shell, arm)
+    unitard = make_material("UnitardCover", UNITARD_COLOR, 0.94, 0.0)
+    assign_mat(cover, unitard)
+    shade_smooth(cover)
+    if cover.vertex_groups:
+        add_armature(cover, arm)
+        log(f"cover kept copied groups {len(cover.vertex_groups)}")
+    else:
+        transfer_weights(shell, cover, arm)
+    hmat = hair_mat()
+    # Hair cards that lost their material render white. Put the dark hair material back.
+    # The face stays on its own material slot.
+    for idx, mat in enumerate(list(head.data.materials)):
+        if mat is None:
+            head.data.materials[idx] = hmat
+            log(f"restored dark material on head slot {idx}")
+    if spec["hair"] == "halfup":
+        hair = build_halfup_cover(arm, hmat, clip_mat())
+    else:
+        hair = build_ponytail_cover(arm, hmat, ribbon_mat())
+    for obj in list(bpy.data.objects):
+        if obj.type != "MESH":
+            continue
+        if obj in (cover, head, hands) or obj in hair:
+            continue
+        retire(obj)
+    # Head and hands stay. The old shell and the old hair are hidden, not deleted.
+    unlink_retired()
+
+    arm.data.pose_position = "POSE"
+    if arm.animation_data:
+        for track in arm.animation_data.nla_tracks:
+            track.mute = True
+    indices = low_vertex_indices(cover)
+    for action in list(bpy.data.actions):
+        ground_action(arm, action, cover, indices)
+    setup_nla(arm)
+    for track in arm.animation_data.nla_tracks:
+        track.mute = True
+    arm.animation_data.action = None
+    bpy.context.scene.frame_set(0)
+
+    stats = measure_shell(cover)
+    stats["look"] = key
+    stats["head_tris"] = sum(len(p.vertices) - 2 for p in head.data.polygons)
+    stats["shell_tris"] = sum(len(p.vertices) - 2 for p in cover.data.polygons)
+    stats["hand_tris"] = sum(len(p.vertices) - 2 for p in hands.data.polygons)
+    log(f"measures {json.dumps(stats)}")
+    for track in arm.animation_data.nla_tracks:
+        track.mute = False
+    os.makedirs(os.path.dirname(spec["glb"]), exist_ok=True)
+    bpy.ops.export_scene.gltf(
+        filepath=spec["glb"],
+        export_format="GLB",
+        export_animations=True,
+        export_animation_mode="NLA_TRACKS",
+        export_nla_strips=True,
+        export_skins=True,
+        export_morph=False,
+        export_yup=True,
+        export_apply=False,
+        export_image_format="JPEG",
+        export_jpeg_quality=82,
+        export_lights=False,
+        export_cameras=False,
+        export_copyright=COPYRIGHT,
+        use_visible=True,
+    )
+    stats["bytes"] = os.path.getsize(spec["glb"])
+    log(f"exported {spec['glb']} {stats['bytes']}")
+    return stats
+
+
 def build_look(key, spec):
     log(f"==== build {key} ====")
     arm = fresh_import()
@@ -1304,6 +1766,7 @@ def render_glb(key, glb_path):
     shoot(f"{prefix}-walk.png", walk, best_walk, (0.15, -1.0, 0.02))
     shoot(f"{prefix}-sit.png", sit, sit_frame, (0.55, -1.0, 0.08))
     shoot(f"{prefix}-side.png", idle, best_idle, (1.0, -0.15, 0.02))
+    shoot(f"{prefix}-sit-low.png", sit, sit_frame, (0.05, -0.85, -0.55))
     # Head only, for the face check. Not part of the PR set.
     use_action(idle, best_idle)
     cam.location = Vector((0.0, -0.95, 1.55))
@@ -1322,10 +1785,20 @@ def render_glb(key, glb_path):
 def main():
     os.makedirs(PREVIEW, exist_ok=True)
     before = os.path.getmtime(HAILEY)
+    v3_dir = "/tmp/holly-v3"
+    os.makedirs(v3_dir, exist_ok=True)
+    v3_paths = {}
+    for key, spec in LOOKS.items():
+        dest = os.path.join(v3_dir, f"{key}.glb")
+        if not os.path.exists(dest):
+            with open(spec["glb"], "rb") as src, open(dest, "wb") as out:
+                out.write(src.read())
+            log(f"saved v3 source {dest}")
+        v3_paths[key] = dest
     all_stats = {}
     try:
         for key, spec in LOOKS.items():
-            all_stats[key] = build_look(key, spec)
+            all_stats[key] = build_cover_look(key, spec, v3_paths[key])
         for key, spec in LOOKS.items():
             all_stats[key]["render"] = render_glb(key, spec["glb"])
         with open(MEASURES_PATH, "w", encoding="utf-8") as handle:
