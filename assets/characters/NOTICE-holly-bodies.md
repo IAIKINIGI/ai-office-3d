@@ -1,37 +1,38 @@
 # Holly body previews — flower and prince
 
-Two separate body-only files. They are not in the office roster, `data.js`, or the live scene. No outfits are fitted yet. `hailey.glb` was not modified.
+Two separate body-only files. They are not in the office roster, `data.js`, or the live scene. No outfits are fitted. `hailey.glb` was not modified.
 
 ## Credit
 
 Both files are based on "Japan young woman" (https://sketchfab.com/3d-models/japan-young-woman-1c7f142755b24de99ed75d530549d19a) by YØD (https://sketchfab.com/YOD3DD), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
 
-The review surface is a new closed gray unitard built around the licensed skeleton. The head, hair cards, and hands are the licensed mesh. Legs, feet, and arms were rebuilt so the unitard is one watertight shell (no open boundary edges).
+The review surface is a new closed gray unitard built around the licensed skeleton. The head and the hands are the licensed mesh. The face polygons were not deleted. Hair cards that were not part of the face were recolored dark brown, and a separate dark hair shell was added outside the head. Legs, feet, and arms were rebuilt so the unitard is one watertight shell (no open boundary edges).
 
 Idle, Walk, and Sit are the Quaternius woman clips, CC0 1.0 (https://quaternius.com), retargeted onto each file's own copy of the skeleton. Walk, Idle, and Sit were height-corrected so the lowest sole sits on the floor.
 
-## What changed in this pass, checked against the stills
+## What I checked in the stills
 
-- The back of the torso is closed. The earlier stills showed an open hole into the mesh. These stills do not.
-- The shell is a matte gray unitard, opaque, and it stays on through Idle, Walk, and Sit, including a low seated view. It is not the previous ivory skin-colored shell.
-- The bust is one surface that projects from the chest. The prince body projects further than the flower body. It is not two spheres sitting on a tube with a shelf under the bust. It is still smoother and rounder than either photo.
-- Feet are foot-shaped and attached, and they meet the floor in Idle, Walk, and Sit. Sit is not floating. Hands are the licensed hand mesh under the same gray material, so the fingers read softer than they do with the original skin texture.
+I looked at front, three-quarter, side, back, walk, and sit for both bodies, plus a close-up of each face.
+
+- The back of the torso is closed. There is no hole into the mesh. The unitard reports zero open boundary edges.
+- The shell is a matte gray unitard and it stays on through Idle, Walk, and Sit. Feet meet the floor. Sit is not floating. Arms and hands stay attached.
+- The two bodies are not the same shape. The prince bust projects further (front Y -0.261) than the flower bust (-0.203). The prince waist is narrower (0.194 m) than the flower waist (0.227 m). The flower hips are wider (0.354 m) than the prince hips (0.312 m). The prince bust is still rounder than the photo, and from the side it reads as a full projected chest rather than the corseted torso in the reference.
+- The face mesh is still there. Both eyes, the nose, and the mouth are visible. It is not the gold card that was covering the whole face in the previous stills. It is still the licensed stylized sculpt. I did not retopologize it into the softer adult face in the photos. There are dark facets in the eyes and around the nose.
 
 ## What these stills still do not match
 
-- The face is still the licensed stylized sculpt: large eyes, small nose and mouth. A hair card still crosses the cheek. Removing those cards also removed the front of the face, so they were left in.
-- Hair is still the licensed blonde bob on both bodies. It is not the flower half-up with a tortoiseshell claw and dark French bangs, and it is not the prince low ponytail with a bare forehead and a black ribbon.
-- A vertical fabric crease is still visible at the crotch from the front, the back, and when seated. The surface is closed there. It is not a featureless panel.
-- The hip-to-thigh transition is blockier than the photos, and the thighs are still closer to tubes than to the soft legs in the flower photo.
+- The source blonde bangs are still on the forehead of both bodies. Those cards are part of the same mesh as the face. Recoloring that region also painted the forehead, and covering it with a new sheet put a brown rectangle across the eyes, so both of those were taken back out. The crown and the back of the hair are dark brown. It is not a half-up with a tortoiseshell claw, and it is not a low ponytail with a black ribbon and a bare forehead. The prince file has a thin dark tail down the back. It does not read as the hairstyle in the photo.
+- The hip still steps out from the waist as a block, on both bodies, from the front and the three-quarter view. Smoothing that band did not remove the step.
+- The flower body still shows a vertical crease at the crotch from the front. The back is closed and smoother. The prince front is smoother there than the flower front, and the crease is less obvious when seated.
 
 Sculpt measures on the unitard, excluding the arms:
 
 | | Flower | Prince |
 | --- | --- | --- |
 | Bust width | 0.400 m | 0.400 m |
-| Bust front (Y, more negative is further forward) | -0.222 m | -0.247 m |
-| Waist width | 0.215 m | 0.195 m |
-| Hip width | 0.339 m | 0.327 m |
+| Bust front (Y, more negative is further forward) | -0.203 m | -0.261 m |
+| Waist width | 0.227 m | 0.194 m |
+| Hip width | 0.354 m | 0.312 m |
 | Open boundary edges | 0 | 0 |
 
-Covered full-body stills are in `preview/`.
+Covered full-body stills, including a side view of each, are in `preview/`.

@@ -34,20 +34,26 @@ UNITARD_COLOR = (0.34, 0.33, 0.32)
 LOOKS = {
     "flower": {
         "glb": os.path.join(ROOT, "assets/characters/holly-flower-body.glb"),
-        "bust_push": 0.120,
-        "waist_rx": 0.098,
-        "waist_ry": 0.076,
-        "hip_rx": 0.158,
-        "thigh": 0.086,
+        "bust_push": 0.110,
+        "chest_rx": 0.118,
+        "chest_ry": 0.090,
+        "waist_rx": 0.100,
+        "waist_ry": 0.078,
+        "hip_rx": 0.148,
+        "hip_ry": 0.108,
+        "thigh": 0.092,
         "hair": "halfup",
     },
     "prince": {
         "glb": os.path.join(ROOT, "assets/characters/holly-prince-body.glb"),
-        "bust_push": 0.145,
-        "waist_rx": 0.088,
-        "waist_ry": 0.070,
-        "hip_rx": 0.150,
-        "thigh": 0.080,
+        "bust_push": 0.150,
+        "chest_rx": 0.142,
+        "chest_ry": 0.108,
+        "waist_rx": 0.082,
+        "waist_ry": 0.066,
+        "hip_rx": 0.132,
+        "hip_ry": 0.098,
+        "thigh": 0.072,
         "hair": "ponytail",
     },
 }
@@ -231,12 +237,6 @@ def extract_head_hands(body):
         avg_z = sum(zs) / n
         if avg_z < 1.12 and max(zs) < 1.22:
             hand_parts.append(obj)
-            continue
-        cx = sum(v.co.x for v in verts) / n
-        cy = sum(v.co.y for v in verts) / n
-        # Small cards sitting on the mouth. The real face is a much larger island.
-        if n < 700 and abs(cx) < 0.045 and cy < -0.06 and 1.42 < avg_z < 1.54:
-            dropped += n
             continue
         head_parts.append(obj)
     log(f"head islands {len(head_parts)} hand islands {len(hand_parts)} lip-card verts dropped {dropped}")
@@ -476,20 +476,22 @@ def build_unitard(arm, spec):
     cx = -0.012
     parts = []
     # One continuous torso. Bust volume is added afterwards on this same surface.
+    crx, cry = spec["chest_rx"], spec["chest_ry"]
+    hx, hy = spec["hip_rx"], spec["hip_ry"]
     profile = [
         (1.370, 0.050, 0.046),
-        (1.320, 0.078, 0.062),
-        (1.270, 0.112, 0.082),
-        (1.220, 0.132, 0.096),
-        (1.175, 0.142, 0.102),
-        (1.125, 0.118, 0.086),
-        (1.075, spec["waist_rx"] + 0.012, spec["waist_ry"] + 0.008),
-        (1.030, spec["waist_rx"], spec["waist_ry"]),
-        (0.985, spec["waist_rx"] + 0.018, spec["waist_ry"] + 0.012),
-        (0.935, spec["hip_rx"] * 0.92, 0.108),
-        (0.885, spec["hip_rx"], 0.118),
-        (0.835, spec["hip_rx"] * 0.90, 0.112),
-        (0.790, 0.100, 0.096),
+        (1.320, 0.072, 0.058),
+        (1.270, crx * 0.86, cry * 0.86),
+        (1.220, crx, cry),
+        (1.175, crx * 0.96, cry),
+        (1.125, spec["waist_rx"] + 0.016, spec["waist_ry"] + 0.010),
+        (1.075, spec["waist_rx"], spec["waist_ry"]),
+        (1.030, spec["waist_rx"] + 0.014, spec["waist_ry"] + 0.010),
+        (0.985, hx * 0.78, hy * 0.82),
+        (0.940, hx * 0.92, hy),
+        (0.895, hx, hy),
+        (0.850, hx * 0.90, hy * 0.92),
+        (0.800, hx * 0.72, hy * 0.75),
     ]
     circles = [ring_z(Vector((cx, -0.012, z)), rx, ry, n_torso) for z, rx, ry in profile]
     parts.append(mesh_from_bm("Torso", _loft(circles)))
@@ -510,25 +512,17 @@ def build_unitard(arm, spec):
         uh, ut = bone_ht(arm, f"mixamorig:{side}UpLeg")
         kh, kt = bone_ht(arm, f"mixamorig:{side}Leg")
         fh, _ft = bone_ht(arm, f"mixamorig:{side}Foot")
-        thigh_r = spec["thigh"]
+        tr = spec["thigh"]
         # Start inside the pelvis so the remesh welds the leg on without a hole.
-        p0 = uh + Vector((0.0, 0.0, 0.06))
-        p1 = uh.lerp(ut, 0.35)
-        p2 = uh.lerp(ut, 0.70)
-        p3 = ut
         parts.append(limb_loft(
             f"Thigh{side}",
-            [p0, p1, p2, p3],
-            [thigh_r * 1.05, thigh_r, thigh_r * 0.82, thigh_r * 0.62],
+            [uh + Vector((0.0, 0.0, 0.06)), uh.lerp(ut, 0.35), uh.lerp(ut, 0.70), ut],
+            [tr * 1.08, tr, tr * 0.84, tr * 0.64],
         ))
-        c0 = kh
-        c1 = kh.lerp(kt, 0.28)
-        c2 = kh.lerp(kt, 0.62)
-        c3 = Vector((fh.x, fh.y, 0.09))
         parts.append(limb_loft(
             f"Calf{side}",
-            [c0, c1, c2, c3],
-            [0.052, 0.058, 0.046, 0.034],
+            [kh, kh.lerp(kt, 0.28), kh.lerp(kt, 0.62), Vector((fh.x, fh.y, 0.09))],
+            [0.050, 0.056, 0.044, 0.034],
         ))
         # Foot: narrow ankle into a heel and a toe, not a boot cuff.
         ankle = Vector((fh.x, fh.y, 0.085))
@@ -548,19 +542,19 @@ def build_unitard(arm, spec):
         sh, _st = bone_ht(arm, f"mixamorig:{side}Shoulder")
         ah, at = bone_ht(arm, f"mixamorig:{side}Arm")
         eh, et = bone_ht(arm, f"mixamorig:{side}ForeArm")
+        # Overlap the chest so the arm welds on. The shoulder radius stays small.
         arm_pts = [sh.lerp(ah, 0.05), ah, ah.lerp(at, 0.55), at]
-        parts.append(limb_loft(f"Arm{side}", arm_pts, [0.058, 0.050, 0.044, 0.038]))
+        parts.append(limb_loft(f"Arm{side}", arm_pts, [0.044, 0.046, 0.040, 0.034]))
         fore_pts = [eh, eh.lerp(et, 0.5), et.lerp(eh, 0.12)]
-        parts.append(limb_loft(f"Fore{side}", fore_pts, [0.038, 0.034, 0.031]))
+        parts.append(limb_loft(f"Fore{side}", fore_pts, [0.034, 0.031, 0.028]))
 
-    # Solid fabric gusset so the crotch stays a closed panel instead of a cleft.
     gusset = bmesh.new()
     bmesh.ops.create_uvsphere(gusset, u_segments=20, v_segments=14, radius=1.0)
     for v in gusset.verts:
-        v.co.x *= 0.055
-        v.co.y *= 0.050
+        v.co.x *= 0.050
+        v.co.y *= 0.055
         v.co.z *= 0.040
-        v.co += Vector((cx, -0.005, 0.83))
+        v.co += Vector((cx, -0.006, 0.82))
     parts.append(mesh_from_bm("Gusset", gusset))
 
     body = join_objs(parts, "Holly_Shell")
@@ -574,6 +568,7 @@ def build_unitard(arm, spec):
     bpy.ops.object.modifier_apply(modifier=mod.name)
     seal(body)
     shape_bust_and_crotch(body, spec)
+    round_hips(body)
     flatten_soles(body)
     seal(body)
     fix_back_normals(body)
@@ -582,6 +577,65 @@ def build_unitard(arm, spec):
     if n_open:
         raise RuntimeError(f"unitard still open ({n_open} boundary edges)")
     return body
+
+
+def lower_body_metaball(arm, spec):
+    """Hips and legs as blended ellipsoids. A lofted hip ring was turning into a box."""
+    mb = bpy.data.metaballs.new("HipsMB")
+    mb.resolution = 0.014
+    mb.render_resolution = 0.010
+    holder = bpy.data.objects.new("HipsMB", mb)
+    bpy.context.collection.objects.link(holder)
+
+    def ball(co, rx, ry, rz):
+        el = mb.elements.new()
+        el.type = "ELLIPSOID"
+        el.co = Vector(co)
+        el.radius = 1.0
+        el.size_x = rx
+        el.size_y = ry
+        el.size_z = rz
+        el.stiffness = 1.6
+
+    cx = -0.012
+    ball((cx, -0.012, 1.015), spec["waist_rx"] + 0.008, spec["waist_ry"], 0.045)
+    # Two hip masses, one per side, so the outline follows the legs.
+    spread = 0.062
+    hr = spec["thigh"] * 1.15
+    ball((cx - spread, -0.008, 0.93), hr, hr * 0.88, 0.08)
+    ball((cx + spread, -0.008, 0.93), hr, hr * 0.88, 0.08)
+    ball((cx, -0.004, 0.90), hr * 0.55, hr * 0.55, 0.05)
+    # A small bridge, not a wide panel. This is what removes the crease.
+    ball((cx, -0.006, 0.84), 0.042, 0.046, 0.032)
+    for side in ("Left", "Right"):
+        uh, ut = bone_ht(arm, f"mixamorig:{side}UpLeg")
+        kh, kt = bone_ht(arm, f"mixamorig:{side}Leg")
+        fh, _ft = bone_ht(arm, f"mixamorig:{side}Foot")
+        tr = spec["thigh"]
+        for t, rad, zscale in (
+            (0.12, tr * 1.05, 0.70),
+            (0.40, tr * 0.92, 0.62),
+            (0.68, tr * 0.78, 0.55),
+            (0.92, tr * 0.62, 0.50),
+        ):
+            p = uh.lerp(ut, t)
+            ball(p, rad, rad * 0.92, rad * zscale)
+        for t, rad in ((0.15, 0.046), (0.42, 0.050), (0.70, 0.040), (0.92, 0.032)):
+            p = kh.lerp(kt, t)
+            if t > 0.85:
+                p = Vector((fh.x, fh.y, 0.10))
+            ball(p, rad * (tr / 0.066), rad * (tr / 0.066), rad * 0.7)
+
+    bpy.context.view_layer.update()
+    deps = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(holder.evaluated_get(deps), depsgraph=deps)
+    obj = bpy.data.objects.new("Lower", mesh)
+    bpy.context.collection.objects.link(obj)
+    bpy.data.objects.remove(holder, do_unlink=True)
+    log(f"lower metaball verts {len(obj.data.vertices)}")
+    if len(obj.data.vertices) < 200:
+        raise RuntimeError("metaball lower body failed to generate")
+    return obj
 
 
 def boundary_count(obj):
@@ -640,10 +694,10 @@ def shape_bust_and_crotch(obj, spec):
         co = v.co
         best = 0.0
         for sign in (-1.0, 1.0):
-            dx = (co.x - sign * 0.072) / 0.105
-            dz = (co.z - 1.195) / 0.078
+            dx = (co.x - sign * 0.078) / 0.125
+            dz = (co.z - 1.200) / 0.100
             d = dx * dx + dz * dz
-            best = max(best, math.exp(-d * 1.15))
+            best = max(best, math.exp(-d * 0.65))
         # Underbust falls off so the bust returns into the ribs instead of a shelf.
         tuck = smoothstep((co.z - 1.085) / 0.07)
         fall = best * tuck
@@ -651,11 +705,24 @@ def shape_bust_and_crotch(obj, spec):
         co.x += (0.012 if co.x > 0 else -0.012) * fall
     if chest:
         bmesh.ops.smooth_vert(bm, verts=chest, factor=0.35, use_axis_x=True, use_axis_y=True, use_axis_z=True)
-    # Close the cleft. A unitard gusset is one smooth panel, front and back.
-    # Light smooth only. Pinching x flat turned the pelvis into a panel and opened a slit when sitting.
+    # Smooth the gusset. Do not pinch it; pinching opened a slit and a box.
     if medial:
         bmesh.ops.smooth_vert(
-            bm, verts=medial, factor=0.55, use_axis_x=True, use_axis_y=True, use_axis_z=True
+            bm, verts=medial, factor=0.65, use_axis_x=True, use_axis_y=True, use_axis_z=True
+        )
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def round_hips(obj):
+    """Soften the hip shelf. Leave the bust and the legs alone."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    verts = [v for v in bm.verts if 0.80 < v.co.z < 1.02 and abs(v.co.x) < 0.22]
+    if verts:
+        bmesh.ops.smooth_vert(
+            bm, verts=verts, factor=0.85, use_axis_x=True, use_axis_y=True, use_axis_z=True
         )
     bm.to_mesh(obj.data)
     bm.free()
@@ -769,41 +836,133 @@ def head_back_point(head):
     return max(verts, key=lambda c: c.y)
 
 
+def hair_volume(name, bangs):
+    """Shell outside the bob. The whole face, from the hairline down, is cut out."""
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=36, v_segments=20, radius=1.0)
+    for v in bm.verts:
+        v.co.x = v.co.x * 0.150 - 0.030
+        v.co.y = v.co.y * 0.155 + 0.030
+        v.co.z = v.co.z * 0.165 + 1.490
+    drop = []
+    hairline = 1.590 if bangs else 1.70
+    for v in bm.verts:
+        if v.co.y < -0.01 and v.co.z < hairline:
+            drop.append(v)
+        if v.co.z < 1.30:
+            drop.append(v)
+    unique = list({v.index: v for v in drop}.values())
+    bmesh.ops.delete(bm, geom=unique, context="VERTS")
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    return mesh_from_bm(name, bm)
+
+
 def build_halfup(arm, head, hmat, cmat):
-    """Claw only, behind the skull. The source hair stays on the head and is recolored."""
-    back = Vector((-0.012, 0.110, 1.500))
+    """Dark shell over the bob, a short parted fringe, and a claw on the back of the head."""
+    parts = [finish_hair(hair_volume("Holly_Hair", True), hmat, arm)]
+    claw_at = Vector((-0.02, 0.145, 1.520))
 
     def claw_uv(u, v):
-        ang = -0.7 + u * 1.4
-        x = math.sin(ang) * 0.040
-        z = math.cos(ang) * 0.012
-        y = (v - 0.5) * 0.012
-        return Vector((x, y, z)) + back
+        ang = -0.9 + u * 1.8
+        x = math.sin(ang) * 0.042
+        z = (v - 0.5) * 0.055
+        y = math.cos(ang) * 0.008
+        return Vector((x, y, z)) + claw_at
 
-    return [finish_hair(sheet("Holly_ClawClip", claw_uv, 12, 3, 0.006), cmat, arm)]
+    parts.append(finish_hair(sheet("Holly_ClawClip", claw_uv, 12, 4, 0.006), cmat, arm))
+    return parts
 
 
 def build_ponytail(arm, head, hmat, rmat):
-    """A flat tail and a small bow, both behind the head. No ring in front of the face."""
-    nape = Vector((-0.01, 0.115, 1.450))
+    """Hair off the forehead. A low tail and a small black bow at the nape."""
+    parts = [finish_hair(hair_volume("Holly_Hair", False), hmat, arm)]
+    nape = Vector((-0.015, 0.125, 1.450))
 
     def tail_uv(u, v):
-        x = nape.x + (u - 0.5) * 0.028
-        y = nape.y + v * 0.006
-        z = nape.z - v * 0.32
+        x = nape.x + (u - 0.5) * (0.034 - v * 0.012)
+        y = nape.y + 0.004
+        z = nape.z - v * 0.34
         return Vector((x, y, z))
 
-    parts = [finish_hair(sheet("Holly_Ponytail", tail_uv, 4, 12, 0.004), hmat, arm, (nape.z - 0.32, nape.z))]
+    parts.append(finish_hair(sheet("Holly_Ponytail", tail_uv, 4, 12, 0.004), hmat, arm, (nape.z - 0.34, nape.z)))
+    for i, side in enumerate((-1.0, 1.0)):
+        def loop_uv(u, v, side=side):
+            ang = u * math.pi
+            x = nape.x + side * (0.008 + math.sin(ang) * 0.018)
+            z = nape.z + 0.010 + math.cos(ang) * 0.014
+            y = nape.y + 0.008
+            return Vector((x, y, z))
 
-    def bow_uv(u, v):
-        # Two small loops drawn as a single shallow ribbon behind the nape.
-        x = nape.x + (u - 0.5) * 0.055
-        y = nape.y
-        z = nape.z + 0.012 + math.sin(u * math.pi) * 0.018
-        return Vector((x, y, z))
+        parts.append(finish_hair(sheet(f"Holly_Bow{i}", loop_uv, 8, 2, 0.002), rmat, arm))
 
-    parts.append(finish_hair(sheet("Holly_Bow", bow_uv, 10, 2, 0.003), rmat, arm))
+        def tails(u, v, side=side):
+            x = nape.x + side * 0.010
+            y = nape.y + 0.006
+            z = nape.z - 0.005 - v * 0.045
+            return Vector((x, y, z))
+
+        parts.append(finish_hair(sheet(f"Holly_BowTail{i}", tails, 2, 4, 0.0015), rmat, arm))
     return parts
+
+
+def _is_face_landmark(co):
+    if abs(co.x) < 0.016 and 1.488 < co.z < 1.532 and co.y < -0.082:
+        return True
+    if 0.018 < abs(co.x) < 0.055 and 1.500 < co.z < 1.555 and co.y < -0.075:
+        return True
+    if abs(co.x) < 0.022 and 1.450 < co.z < 1.500 and co.y < -0.080:
+        return True
+    return False
+
+
+def tuck_mask_and_recolor(head, hair_mat, clear_bangs=False):
+    """Keep every island that holds the eyes, nose, or mouth. Move only hair cards."""
+    parts = separate_loose(head)
+    face_parts, hair_parts = [], []
+    moved = 0
+    for obj in parts:
+        verts = obj.data.vertices
+        if not verts:
+            continue
+        n = len(verts)
+        has_face = any(_is_face_landmark(v.co) for v in verts)
+        cy = sum(v.co.y for v in verts) / n
+        cz = sum(v.co.z for v in verts) / n
+        cx = sum(v.co.x for v in verts) / n
+        # Tiny cards that merely touch an eye landmark are hair, not the face.
+        if has_face and n >= 50:
+            face_parts.append(obj)
+            continue
+        # Hair cards sitting on the cheeks, eyes, and lips. The face islands stay.
+        if cy < -0.03 and 1.40 < cz < 1.64 and abs(cx) < 0.14:
+            shift = 0.16 - cy
+            for v in verts:
+                v.co.y += shift
+            moved += n
+        hair_parts.append(obj)
+    log(f"protected face islands {len(face_parts)} hair islands {len(hair_parts)} mask verts moved {moved}")
+    for obj in hair_parts:
+        assign_mat(obj, hair_mat)
+    for obj in face_parts:
+        if hair_mat.name not in [m.name for m in obj.data.materials if m]:
+            obj.data.materials.append(hair_mat)
+        hair_i = obj.data.materials.find(hair_mat.name)
+        changed = 0
+        for poly in obj.data.polygons:
+            c = poly.center
+            # Skin band stays textured. The fringe above the brows and the back of the head do not.
+            eye = 1.485 < c.z < 1.555 and 0.012 < abs(c.x) < 0.062 and c.y < -0.065
+            fringe = c.z > 1.545 and c.y < -0.035 and abs(c.x) < 0.060
+            back = c.y > 0.005 or c.z > 1.615
+            if eye:
+                continue
+            if fringe or back:
+                poly.material_index = hair_i
+                changed += 1
+        log(f"recolored {changed} polys on a face island")
+    if not face_parts:
+        raise RuntimeError("no face island survived; refusing to ship a mask")
+    return join_objs(face_parts + hair_parts, "Holly_Head")
 
 
 # ---------------------------------------------------------------------------
@@ -946,8 +1105,8 @@ def build_look(key, spec):
     log(f"==== build {key} ====")
     arm = fresh_import()
     head, hands = extract_head_hands(bpy.data.objects["Hailey_Body"])
-    # Leave the licensed face intact. Stripping the card hair was deleting the
-    # front of the face along with it.
+    hmat = hair_mat()
+    head = tuck_mask_and_recolor(head, hmat, clear_bangs=(spec["hair"] == "ponytail"))
     warm_face(head)
     for mat in head.data.materials:
         if mat and mat.use_nodes:
@@ -963,10 +1122,10 @@ def build_look(key, spec):
     if not any(m.type == "ARMATURE" for m in hands.modifiers):
         add_armature(hands, arm)
 
-    hmat = hair_mat()
-    # Added hair sheets kept covering the face. The head keeps the licensed
-    # hair for now, with the cards in front of the lips removed by strip_hair.
-    hair = []
+    if spec["hair"] == "halfup":
+        hair = build_halfup(arm, head, hmat, clip_mat())
+    else:
+        hair = build_ponytail(arm, head, hmat, ribbon_mat())
 
     keep = [arm, shell, head, hands, *hair]
     delete_unwanted(keep)
@@ -1144,7 +1303,7 @@ def render_glb(key, glb_path):
     shoot(f"{prefix}-back.png", idle, best_idle, (0.0, 1.0, 0.02))
     shoot(f"{prefix}-walk.png", walk, best_walk, (0.15, -1.0, 0.02))
     shoot(f"{prefix}-sit.png", sit, sit_frame, (0.55, -1.0, 0.08))
-    shoot(f"holly-{key}-body-side.png", idle, best_idle, (1.0, -0.15, 0.02), "/tmp")
+    shoot(f"{prefix}-side.png", idle, best_idle, (1.0, -0.15, 0.02))
     # Head only, for the face check. Not part of the PR set.
     use_action(idle, best_idle)
     cam.location = Vector((0.0, -0.95, 1.55))
