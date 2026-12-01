@@ -100,11 +100,50 @@ S.updateScreens = function updateScreens(dt) {
 }
 
 
+// Tower footprint scale compresses X (8/22) and Z (8/14) and leaves Y alone,
+// so a local 16:9 plane becomes a tall slab in the building. Screen panels are
+// authored in world metres and counter-scaled so the 320×180 texture stays 16:9.
+S.footScale = function footScale() {
+  const sx = (S.TOWER_FW || 8) / (S.FW || 22);
+  const sz = (S.TOWER_FD || 8) / (S.FD || 14);
+  return { sx: sx || 1, sz: sz || 1, invX: 1 / (sx || 1), invZ: 1 / (sz || 1) };
+};
+
+
+S.addScreenPanel = function addScreenPanel(parent, x, y, z, key, worldW, opts) {
+  opts = opts || {};
+  const sc = S.footScale();
+  const W = worldW;
+  const H = worldW * 9 / 16;
+  const bezel = opts.bezel != null ? opts.bezel : 0.022;
+  const scr = new S.THREE.Mesh(new S.THREE.PlaneGeometry(W, H), S.screenMat(key));
+  scr.scale.set(sc.invX, 1, 1);
+  scr.position.set(x, y, z);
+  scr.castShadow = scr.receiveShadow = false;
+  scr.renderOrder = 2;
+  parent.add(scr);
+  // Depth is in world metres. Counter-scaling Z would shove a naively placed
+  // box through the picture, so the front face stays a few millimetres behind it.
+  const depth = opts.depth || 0.022;
+  const frame = S.box(W + bezel * 2, H + bezel * 2, depth, opts.mat || S.frameMat, x, y, z, parent);
+  frame.scale.set(sc.invX, 1, sc.invZ);
+  frame.position.z = z - (0.004 + depth / 2) / sc.sz;
+  frame.castShadow = frame.receiveShadow = false;
+  frame.renderOrder = 1;
+  if (opts.stand) {
+    const sh = opts.stand;
+    const st = S.box(0.042, sh, 0.028, opts.mat || S.frameMat, x, y - H / 2 - sh / 2 + 0.01, z, parent);
+    st.scale.set(sc.invX, 1, sc.invZ);
+    st.position.z = z - 0.02 / sc.sz;
+    st.castShadow = st.receiveShadow = false;
+  }
+  return { scr, frame, W, H };
+};
+
+
 S.addMonitor = function addMonitor(parent, x, y, z, key) {
-  const m = new S.THREE.Mesh(new S.THREE.PlaneGeometry(1.02, 0.64), S.screenMat(key));
-  m.position.set(x, y, z); m.castShadow = m.receiveShadow = false; parent.add(m);
-  S.box(1.1, 0.72, 0.04, S.frameMat, x, y, z - 0.03, parent);
-}
+  return S.addScreenPanel(parent, x, y, z, key, 0.38, { stand: 0.11, bezel: 0.02 });
+};
 
 
 S.workstation = function workstation(parent, x, z, color, name, floor, monCol = 0x00f0ff, seatTop = 0.60, fit) {
@@ -120,13 +159,18 @@ S.workstation = function workstation(parent, x, z, color, name, floor, monCol = 
   S.box(2.6, 0.1, 1.35, S.deskMat, x, deskY, z + dz, deskBits);
   for (const dx of [-1.15, 1.15]) S.box(0.12, 1.0, 1.1, S.deskMat, x + dx, 0.5 + dy * 0.45, z + dz, deskBits);
   const key = S.screenKeyFor(floor);
-  S.addMonitor(deskBits, x - 0.55, 1.55 + dy, z + dz - 0.42, key);
-  S.addMonitor(deskBits, x + 0.55, 1.55 + dy, z + dz - 0.42, key);
-  S.box(0.08, 0.35, 0.08, S.frameMat, x - 0.55, 1.15 + dy, z + dz - 0.4, deskBits);
-  S.box(0.08, 0.35, 0.08, S.frameMat, x + 0.55, 1.15 + dy, z + dz - 0.4, deskBits);
+  // 0.38 m × 0.214 m world (about 17"), 16:9, with a gap. Two fit the
+  // footprint-scaled 2.6 m desk (~0.95 m wide) without covering it or the sitter.
+  const sc = S.footScale();
+  const monW = 0.38, monH = monW * 9 / 16, gap = 0.08;
+  const halfSep = (monW + gap) / 2 / sc.sx;
+  const deskTop = deskY + 0.05;
+  const screenY = deskTop + 0.09 + monH / 2;
+  S.addMonitor(deskBits, x - halfSep, screenY, z + dz - 0.42, key);
+  S.addMonitor(deskBits, x + halfSep, screenY, z + dz - 0.42, key);
   const gTex = monCol === 0xff2a6d ? S.GLOW.mag : (monCol === 0xfcee0a ? S.GLOW.yel : S.GLOW.cyan);
-  S.glow(gTex, x - 0.55, 1.55 + dy, z + dz - 0.62, 1.5, 1.0, 0.22, deskBits);
-  S.glow(gTex, x + 0.55, 1.55 + dy, z + dz - 0.62, 1.5, 1.0, 0.22, deskBits);
+  S.glow(gTex, x - halfSep, screenY, z + dz - 0.58, 0.50 * sc.invX, 0.30, 0.2, deskBits);
+  S.glow(gTex, x + halfSep, screenY, z + dz - 0.58, 0.50 * sc.invX, 0.30, 0.2, deskBits);
   S.box(0.9, 0.04, 0.35, S.M(0x1a1e28), x, 1.1 + dy, z + dz + 0.15, deskBits);
   if (!window.__procDesks) window.__procDesks = [];
   window.__procDesks.push({ bits: deskBits, parent, x, z: z + dz });
@@ -305,9 +349,9 @@ S.addGamingRoom = function addGamingRoom(parent, f) {
   S.prop(2.2, 0.05, 0.06, S.B(0xff2a6d), 0, 0.84, -0.12, g);
   S.prop(2.2, 0.04, 0.05, S.B(0x00f0ff), 0, 0.72, -0.95, g);
   [-0.55, 0.55].forEach(x => {
-    const m = new S.THREE.Mesh(new S.THREE.PlaneGeometry(0.95, 0.58), S.screenMat('game'));
-    m.position.set(x, 1.28, -0.9); m.castShadow = m.receiveShadow = false; g.add(m);
-    S.prop(1.05, 0.68, 0.04, shell, x, 1.28, -0.96, g);
+    // Counter is 2.4 m local (~0.87 m world). 0.32 m 16:9 panels sit on it.
+    const gy = 0.82 + 0.08 + (0.32 * 9 / 16) / 2;
+    S.addScreenPanel(g, x, gy, -0.9, 'game', 0.32, { mat: shell, bezel: 0.018, stand: 0.08 });
   });
   S.prop(0.55, 0.04, 0.22, S.M(0x222), 0, 0.84, -0.35, g);
   const pad = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.28, 0.04, 0.16), S.B(0x202028));
@@ -520,8 +564,9 @@ S.FLOORS.forEach((f, idx) => {
   if (f.id === 'hall') {
     S.box(14, 0.15, 3, S.M(0x3a2a1a, { roughness: 0.4 }), 0, 1.05, 0, g);
     for (let i = 0; i < 6; i++) for (const s of [-1, 1]) { const x = -5.5 + i * 2.2; S.box(0.9, 0.12, 0.9, S.chairMat, x, 0.55, s * 2.2, g); }
-    { const scr = new S.THREE.Mesh(new S.THREE.PlaneGeometry(6, 2.2), S.screenMat('meet')); scr.position.set(0, 2.4, -S.FD / 2 + 0.55); scr.castShadow = scr.receiveShadow = false; g.add(scr); }
-    S.glow(S.GLOW.cyan, 0, 2.4, -S.FD / 2 + 0.7, 8, 4, 0.4, g);
+    // 2.4 × 1.35 m world, 16:9. The old 6 × 2.2 local plane was almost square after the footprint scale.
+    { const sc = S.footScale(); const my = 2.15; S.addScreenPanel(g, 0, my, -S.FD / 2 + 0.55, 'meet', 2.4, { bezel: 0.06, depth: 0.04 });
+      S.glow(S.GLOW.cyan, 0, my, -S.FD / 2 + 0.7, 2.9 * sc.invX, 1.7, 0.35, g); }
     // reception desk
     S.box(4, 1.1, 1.2, S.deskMat, 0, 0.55, 3.5, g);
     S.box(3.5, 0.08, 0.9, S.E(0x00f0ff, 1.2), 0, 1.15, 3.5, g);
@@ -529,7 +574,8 @@ S.FLOORS.forEach((f, idx) => {
     const gold = 0xc8a84a;
     S.box(4.2, 0.15, 2, S.M(gold, { metalness: 0.55, roughness: 0.35 }), -4, 1.05, -1, g);
     S.box(4, 0.9, 1.8, S.M(0x8a6a28, { metalness: 0.4 }), -4, 0.5, -1, g);
-    { const scr = new S.THREE.Mesh(new S.THREE.PlaneGeometry(1.6, 0.9), S.screenMat('ceo')); scr.position.set(-4, 1.55, -1.55); scr.castShadow = scr.receiveShadow = false; g.add(scr); }
+    // Executive display, 16:9 in world metres, on the gold desk (local 1.6×0.9 was portrait after scale).
+    S.addScreenPanel(g, -4, 1.42, -1.55, 'ceo', 0.72, { bezel: 0.028, stand: 0.12 });
     S.workstation(g, 4, -1.2, 0xff2a6d, (S.FLOORS.find(x => x.id === 'exec')?.people[1] || 'Mandy').replace(/（.*）/, '') + ' 秘書', f, 0xfcee0a, 0.74, {
       deskShift: 0.34, deskY: 1.12, personZ: 1.16, seatZ: 1.39, backZ: 1.66, seatD: 0.42, seatW: 0.62, backW: 0.50, backH: 0.36, backD: 0.06, backY: 0.84,
     });
