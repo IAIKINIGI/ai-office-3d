@@ -1,41 +1,37 @@
 # Holly body previews — flower and prince
 
-Two separate body-only files. They are not in the office roster, `data.js`, or the live scene. No outfits are fitted yet.
+Two separate body-only files. They are not in the office roster, `data.js`, or the live scene. No outfits are fitted yet. `hailey.glb` was not modified.
 
 ## Credit
 
 Both files are based on "Japan young woman" (https://sketchfab.com/3d-models/japan-young-woman-1c7f142755b24de99ed75d530549d19a) by YØD (https://sketchfab.com/YOD3DD), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
 
-The mesh used is the one already in `hailey.glb`. That file was not modified. Changes here: the torso was reshaped (fuller bust, narrower waist), the legs and arms were rebuilt as a featureless shell around the same 22-bone mixamorig rest pose, and the source hair cards were recolored dark brown. A claw clip was added on the flower body. A simple ponytail and bow were added on the prince body.
+The review surface is a new closed gray unitard built around the licensed skeleton. The head, hair cards, and hands are the licensed mesh. Legs, feet, and arms were rebuilt so the unitard is one watertight shell (no open boundary edges).
 
-Idle, Walk, and Sit are the Quaternius woman clips, CC0 1.0 (https://quaternius.com), retargeted onto each file's own copy of that skeleton. They are not Mandy's clips. Walk was height-corrected so the planted foot meets the floor. Idle and Sit were already within about a centimetre of the floor and were left on that retarget.
+Idle, Walk, and Sit are the Quaternius woman clips, CC0 1.0 (https://quaternius.com), retargeted onto each file's own copy of the skeleton. Walk, Idle, and Sit were height-corrected so the lowest sole sits on the floor.
 
-## What is in the files
+## What changed in this pass, checked against the stills
 
-Each GLB is one adult body under an opaque matte shell (no transparency, no nipple geometry, no groin detail) plus the licensed head. The shell is the surface later clothes would be fitted onto.
+- The back of the torso is closed. The earlier stills showed an open hole into the mesh. These stills do not.
+- The shell is a matte gray unitard, opaque, and it stays on through Idle, Walk, and Sit, including a low seated view. It is not the previous ivory skin-colored shell.
+- The bust is one surface that projects from the chest. The prince body projects further than the flower body. It is not two spheres sitting on a tube with a shelf under the bust. It is still smoother and rounder than either photo.
+- Feet are foot-shaped and attached, and they meet the floor in Idle, Walk, and Sit. Sit is not floating. Hands are the licensed hand mesh under the same gray material, so the fingers read softer than they do with the original skin texture.
 
-| File | Bytes | Triangles |
-| --- | --- | --- |
-| `holly-flower-body.glb` | 4636784 | 91831 |
-| `holly-prince-body.glb` | 4641884 | 91390 |
+## What these stills still do not match
 
-Covered full-body stills are in `preview/`. Side diagnostics were not committed.
+- The face is still the licensed stylized sculpt: large eyes, small nose and mouth. A hair card still crosses the cheek. Removing those cards also removed the front of the face, so they were left in.
+- Hair is still the licensed blonde bob on both bodies. It is not the flower half-up with a tortoiseshell claw and dark French bangs, and it is not the prince low ponytail with a bare forehead and a black ribbon.
+- A vertical fabric crease is still visible at the crotch from the front, the back, and when seated. The surface is closed there. It is not a featureless panel.
+- The hip-to-thigh transition is blockier than the photos, and the thighs are still closer to tubes than to the soft legs in the flower photo.
 
-## Proportion notes (honest)
-
-Standing height is about 1.65–1.66 m. Chin-to-skull over that height is about 7.9 heads. That is not the oversized head rejected on earlier passes. The face itself is still the stylized YØD sculpt: large eyes, small nose and mouth, pale skin. It does not match the softer face in either photo.
-
-Sculpt targets on the torso, measured on the shell and excluding the arms:
+Sculpt measures on the unitard, excluding the arms:
 
 | | Flower | Prince |
 | --- | --- | --- |
-| Bust width | 0.366 m | 0.370 m |
-| Bust front (Y, more negative is further forward) | -0.249 m | -0.264 m |
-| Waist width | 0.205 m | 0.188 m |
-| Hip width | 0.355 m | 0.340 m |
+| Bust width | 0.400 m | 0.400 m |
+| Bust front (Y, more negative is further forward) | -0.222 m | -0.247 m |
+| Waist width | 0.215 m | 0.195 m |
+| Hip width | 0.339 m | 0.327 m |
+| Open boundary edges | 0 | 0 |
 
-The bust is very full and projects well clear of the ribcage. It is still a bit smoother and slightly less extreme than either photo, and there is a seam under the bust where the licensed torso shell was open. The waist is narrower than the bust and hips on both bodies. It is still thicker than the photos. On the prince photo that waist is the corset, which is not on this body. Thighs read as tubes more than the soft legs in the flower photo.
-
-Hair is the source bob, mostly recolored dark brown, with blonde left in the fringe. The flower claw is a simple amber form on the crown, not a half-up. The prince ponytail is a tube with a crude bow, and the fringe is still there, so it is not the photo's bare forehead and low ponytail.
-
-The shell is about 60k triangles before the head. Together with the head, each file is near 92k triangles. That is heavy for a realtime character and is acceptable only as a preview.
+Covered full-body stills are in `preview/`.

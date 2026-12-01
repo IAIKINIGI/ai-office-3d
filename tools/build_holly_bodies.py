@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-"""Build two BODY-ONLY Holly previews from the licensed Japan young woman mesh.
+"""Two body-only Holly previews. Reads hailey.glb and does not modify it.
 
-Reads assets/characters/hailey.glb. Does not modify that file.
-Writes:
-  assets/characters/holly-flower-body.glb
-  assets/characters/holly-prince-body.glb
-  assets/characters/preview/holly-*-body-*.png
-  assets/characters/preview/holly-bodies-measures.json
-
-Each GLB has its own armature and Idle / Walk / Sit.
-The body surface is a featureless opaque mannequin shell (no nipples,
-no groin detail, no transparency). Face texture stays on the head.
-Hair is rebuilt per photo. No clothes, glasses, jewellery, sword, or corset.
+The review surface is a closed matte unitard: one watertight shell, no
+transparency, no crotch crease, no open back. Each file has its own skeleton
+and Idle / Walk / Sit retargeted from the Quaternius woman clips.
 """
 from __future__ import annotations
 
@@ -32,29 +24,30 @@ MEASURES_PATH = os.path.join(PREVIEW, "holly-bodies-measures.json")
 COPYRIGHT = (
     'Based on "Japan young woman" by YOD (Sketchfab '
     "https://sketchfab.com/3d-models/japan-young-woman-1c7f142755b24de99ed75d530549d19a), "
-    "CC-BY-4.0. Body reshaped and hair rebuilt for a Holly body preview. "
+    "CC-BY-4.0. Body reshaped, face adjusted, hair rebuilt. "
     "Idle, Walk and Sit retargeted from Quaternius woman clips, CC0."
 )
+
+# Greige stretch fabric. Cooler and flatter than the face so it reads as clothing.
+UNITARD_COLOR = (0.34, 0.33, 0.32)
 
 LOOKS = {
     "flower": {
         "glb": os.path.join(ROOT, "assets/characters/holly-flower-body.glb"),
-        "bust_width": 0.375,
-        "bust_front": -0.250,
-        "waist_width": 0.205,
-        "hip_width": 0.355,
-        "thigh_r0": 0.090,
-        "thigh_r1": 0.058,
+        "bust_push": 0.120,
+        "waist_rx": 0.098,
+        "waist_ry": 0.076,
+        "hip_rx": 0.158,
+        "thigh": 0.086,
         "hair": "halfup",
     },
     "prince": {
         "glb": os.path.join(ROOT, "assets/characters/holly-prince-body.glb"),
-        "bust_width": 0.390,
-        "bust_front": -0.265,
-        "waist_width": 0.188,
-        "hip_width": 0.340,
-        "thigh_r0": 0.082,
-        "thigh_r1": 0.054,
+        "bust_push": 0.145,
+        "waist_rx": 0.088,
+        "waist_ry": 0.070,
+        "hip_rx": 0.150,
+        "thigh": 0.080,
         "hair": "ponytail",
     },
 }
@@ -70,9 +63,9 @@ def activate(obj):
     bpy.context.view_layer.objects.active = obj
 
 
-def shade_smooth(obj):
-    activate(obj)
-    bpy.ops.object.shade_smooth()
+def link(obj):
+    bpy.context.collection.objects.link(obj)
+    return obj
 
 
 def set_bsdf(mat, color, roughness, metallic=0.0):
@@ -94,14 +87,9 @@ def set_bsdf(mat, color, roughness, metallic=0.0):
     put(["Metallic"], metallic)
     put(["Alpha"], 1.0)
     put(["Transmission", "Transmission Weight"], 0.0)
-    put(["Specular", "Specular IOR Level"], 0.3)
+    put(["Specular", "Specular IOR Level"], 0.12)
     if hasattr(mat, "blend_method"):
         mat.blend_method = "OPAQUE"
-    if hasattr(mat, "surface_render_method"):
-        try:
-            mat.surface_render_method = "DITHERED"
-        except Exception:
-            pass
     mat.use_backface_culling = False
 
 
@@ -114,9 +102,11 @@ def make_material(name, color, roughness, metallic=0.0):
     return mat
 
 
-def link(obj):
-    bpy.context.collection.objects.link(obj)
-    return obj
+def assign_mat(obj, mat):
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+    for poly in obj.data.polygons:
+        poly.material_index = 0
 
 
 def mesh_from_bm(name, bm):
@@ -129,11 +119,22 @@ def mesh_from_bm(name, bm):
     return obj
 
 
-def assign_mat(obj, mat):
-    obj.data.materials.clear()
-    obj.data.materials.append(mat)
-    for poly in obj.data.polygons:
-        poly.material_index = 0
+def join_objs(objs, name):
+    objs = [o for o in objs if o is not None]
+    if not objs:
+        raise RuntimeError(f"nothing to join for {name}")
+    activate(objs[0])
+    for obj in objs[1:]:
+        obj.select_set(True)
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    objs[0].name = name
+    return objs[0]
+
+
+def shade_smooth(obj):
+    activate(obj)
+    bpy.ops.object.shade_smooth()
 
 
 def add_armature(obj, arm):
@@ -146,14 +147,9 @@ def add_armature(obj, arm):
     return mod
 
 
-def weight_constant(obj, pairs):
-    """pairs: list of (group, weight) applied to every vertex. Weights should sum to 1."""
-    for name, _w in pairs:
-        if name not in obj.vertex_groups:
-            obj.vertex_groups.new(name=name)
-    idx = list(range(len(obj.data.vertices)))
-    for name, w in pairs:
-        obj.vertex_groups[name].add(idx, w, "REPLACE")
+def weight_constant(obj, name):
+    vg = obj.vertex_groups.new(name=name)
+    vg.add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
 
 
 def weight_falloff_z(obj, z_bot, z_top, top_name, bot_name):
@@ -173,39 +169,15 @@ def bone_ht(arm, name):
     return mw @ b.head_local, mw @ b.tail_local
 
 
-def dist_point_segment(p, a, b):
-    ab = b - a
-    denom = ab.length_squared
-    if denom < 1e-10:
-        return (p - a).length
-    t = max(0.0, min(1.0, (p - a).dot(ab) / denom))
-    return (p - (a + ab * t)).length
-
-
 def smoothstep(x):
     x = max(0.0, min(1.0, x))
     return x * x * (3.0 - 2.0 * x)
 
 
-def band_weight(z, z0, z1, margin):
-    if z < z0 - margin or z > z1 + margin:
-        return 0.0
-    if z < z0:
-        return smoothstep((z - (z0 - margin)) / margin)
-    if z > z1:
-        return smoothstep(((z1 + margin) - z) / margin)
-    return 1.0
-
-
-# ---------------------------------------------------------------------------
-# Import and split
-# ---------------------------------------------------------------------------
-
 def fresh_import():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=HAILEY)
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-    # Drop anything that is not the imported character.
     for obj in list(bpy.data.objects):
         if obj.type not in {"MESH", "ARMATURE"}:
             bpy.data.objects.remove(obj, do_unlink=True)
@@ -221,389 +193,480 @@ def separate_loose(obj):
     return list(bpy.context.selected_objects)
 
 
-def is_face_front(co):
-    return 1.445 < co.z < 1.600 and co.y < -0.050 and abs(co.x) < 0.072
+# ---------------------------------------------------------------------------
+# Head: drop every hair card, including the one across the lips
+# ---------------------------------------------------------------------------
+
+def ellipsoid_score(co):
+    dx = (co.x + 0.020) / 0.086
+    dy = (co.y + 0.006) / 0.096
+    dz = (co.z - 1.500) / 0.098
+    return dx * dx + dy * dy + dz * dz
 
 
-def is_ear(co):
-    return 1.460 < co.z < 1.560 and 0.055 < abs(co.x) < 0.125 and -0.045 < co.y < 0.045
+def keep_face_vert(co):
+    if co.z < 1.425 and abs(co.x) < 0.065:
+        return True
+    if 1.455 < co.z < 1.565 and 0.048 < abs(co.x) < 0.115 and abs(co.y) < 0.045:
+        return True
+    # Face surface. Cards that float in front of the lips are past y = -0.115.
+    # Keep the whole face surface. Cards further forward than y = -0.16 are hair.
+    if 1.420 < co.z < 1.590 and -0.160 < co.y < -0.020 and abs(co.x) < 0.095:
+        return True
+    if ellipsoid_score(co) < 0.78 and co.y > -0.05:
+        return True
+    return False
 
 
-def is_hair_vert(co):
-    if co.z < 1.400:
-        return False
-    if is_face_front(co) or is_ear(co):
-        return False
-    dx = (co.x + 0.020) / 0.100
-    dy = (co.y + 0.008) / 0.112
-    dz = (co.z - 1.520) / 0.118
-    return (dx * dx + dy * dy + dz * dz) > 1.02 or co.z > 1.610
+def extract_head_hands(body):
+    parts = separate_loose(body)
+    head_parts, hand_parts = [], []
+    dropped = 0
+    for obj in parts:
+        verts = obj.data.vertices
+        if not verts:
+            continue
+        n = len(verts)
+        zs = [v.co.z for v in verts]
+        avg_z = sum(zs) / n
+        if avg_z < 1.12 and max(zs) < 1.22:
+            hand_parts.append(obj)
+            continue
+        cx = sum(v.co.x for v in verts) / n
+        cy = sum(v.co.y for v in verts) / n
+        # Small cards sitting on the mouth. The real face is a much larger island.
+        if n < 700 and abs(cx) < 0.045 and cy < -0.06 and 1.42 < avg_z < 1.54:
+            dropped += n
+            continue
+        head_parts.append(obj)
+    log(f"head islands {len(head_parts)} hand islands {len(hand_parts)} lip-card verts dropped {dropped}")
+    if not head_parts or not hand_parts:
+        raise RuntimeError("could not split head and hands")
+    return join_objs(head_parts, "Holly_Head"), join_objs(hand_parts, "Holly_Hands")
 
 
-def recolor_hair(head, hair_mat, drop_bangs=False):
-    """Keep the licensed hair shells and turn them dark brown. Do not delete them.
+def strip_hair(head):
+    bm = bmesh.new()
+    bm.from_mesh(head.data)
+    bm.faces.ensure_lookup_table()
+    drop = [f for f in bm.faces if not any(keep_face_vert(v.co) for v in f.verts)]
+    # Also drop faces that are only barely touching the face but sit on the lips as cards:
+    # every vertex is in front of the lip plane.
+    for face in bm.faces:
+        if face in drop:
+            continue
+        if all(v.co.y < -0.165 and 1.44 < v.co.z < 1.54 for v in face.verts):
+            drop.append(face)
+    log(f"removing {len(drop)} hair faces from {len(bm.faces)}")
+    bmesh.ops.delete(bm, geom=drop, context="FACES")
+    bounds = [e for e in bm.edges if e.is_boundary]
+    if bounds:
+        bmesh.ops.holes_fill(bm, edges=bounds, sides=300)
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0006)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.to_mesh(head.data)
+    bm.free()
+    head.data.update()
+    log(f"face left faces {len(head.data.polygons)} verts {len(head.data.vertices)}")
+    if len(head.data.polygons) < 800:
+        raise RuntimeError("face was deleted with the hair")
 
-    Deleting the cards left shredded edges around the face. Recoloring keeps the
-    bob intact. The prince look also drops only the front fringe cards.
-    """
-    if hair_mat.name not in head.data.materials:
-        head.data.materials.append(hair_mat)
-    hair_i = head.data.materials.find(hair_mat.name)
+
+def keep_largest_island(head):
+    """Drop leftover blonde cards that are not connected to the face."""
+    parts = separate_loose(head)
+    parts.sort(key=lambda o: len(o.data.vertices), reverse=True)
+    main = parts[0]
+    main.name = "Holly_Head"
+    for extra in parts[1:]:
+        bpy.data.objects.remove(extra, do_unlink=True)
+    log(f"face island verts {len(main.data.vertices)} dropped islands {len(parts) - 1}")
+    return main
+
+
+def shave_stray_hair(head):
+    """Remove hair still welded to the scalp, including cards over the mouth."""
     bm = bmesh.new()
     bm.from_mesh(head.data)
     bm.faces.ensure_lookup_table()
     drop = []
-    recolored = 0
     for face in bm.faces:
-        center = face.calc_center_median()
-        bang = (
-            drop_bangs
-            and center.z > 1.560
-            and center.y < -0.085
-            and abs(center.x) < 0.075
-            and ellipsoid_score(center) > 1.05
-        )
-        if bang or all(not keep_head_vert(v.co) for v in face.verts):
-            if bang:
-                drop.append(face)
-            else:
-                face.material_index = hair_i
-                recolored += 1
-    if drop:
-        bmesh.ops.delete(bm, geom=drop, context="FACES")
+        c = face.calc_center_median()
+        dx = (c.x + 0.012) / 0.068
+        dy = (c.y + 0.012) / 0.082
+        dz = (c.z - 1.505) / 0.078
+        on_face = (dx * dx + dy * dy + dz * dz) < 1.0 and c.y < -0.025
+        on_neck = c.z < 1.420 and abs(c.x) < 0.055 and c.y < 0.035
+        on_ear = 1.455 < c.z < 1.560 and 0.048 < abs(c.x) < 0.112 and abs(c.y) < 0.04
+        if not (on_face or on_neck or on_ear):
+            drop.append(face)
+    bmesh.ops.delete(bm, geom=drop, context="FACES")
+    bounds = [e for e in bm.edges if e.is_boundary]
+    if bounds:
+        bmesh.ops.holes_fill(bm, edges=bounds, sides=200)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     bm.to_mesh(head.data)
     bm.free()
     head.data.update()
-    log(f"hair recolored {recolored} faces, fringe faces removed {len(drop)}")
+    log(f"shaved {len(drop)} stray faces, face now {len(head.data.polygons)}")
+    if len(head.data.polygons) < 400:
+        raise RuntimeError("shave removed the face")
 
 
-def warm_face_texture():
-    """Slightly warm the pale atlas so the face is less porcelain. Hair geo no longer uses it."""
+def recolor_outer_hair(head, hair_mat, drop_fringe=False):
+    """Turn leftover source hair dark brown. Leave the face texture on the face."""
+    if hair_mat.name not in [m.name for m in head.data.materials if m]:
+        head.data.materials.append(hair_mat)
+    hair_i = head.data.materials.find(hair_mat.name)
+    changed = 0
+    for poly in head.data.polygons:
+        c = poly.center
+        dx = (c.x + 0.012) / 0.062
+        dy = (c.y + 0.010) / 0.078
+        dz = (c.z - 1.505) / 0.072
+        # Anything on the front of the head keeps the face texture, including the forehead.
+        on_face = c.y < -0.015 and 1.40 < c.z < 1.60 and abs(c.x) < 0.085
+        on_neck = c.z < 1.44 and abs(c.x) < 0.06 and c.y < 0.04
+        on_ear = 1.45 < c.z < 1.57 and 0.045 < abs(c.x) < 0.12 and abs(c.y) < 0.05
+        if on_face or on_neck or on_ear:
+            continue
+        if poly.material_index != hair_i:
+            poly.material_index = hair_i
+            changed += 1
+    if drop_fringe:
+        bm = bmesh.new()
+        bm.from_mesh(head.data)
+        bm.faces.ensure_lookup_table()
+        drop = []
+        for face in bm.faces:
+            c = face.calc_center_median()
+            # Source fringe in front of the forehead. Keep the eyes and nose.
+            # Only cards floating in front of the face surface. The face itself sits around y = -0.10.
+            if c.y < -0.125 and 1.42 < c.z < 1.62 and abs(c.x) < 0.08:
+                drop.append(face)
+        bmesh.ops.delete(bm, geom=drop, context="FACES")
+        bm.to_mesh(head.data)
+        bm.free()
+        log(f"removed {len(drop)} fringe faces")
+    head.data.update()
+    log(f"recolored {changed} outer head faces dark brown")
+
+
+def sculpt_face(head):
+    """Soften the doll face: smaller eyes, a slightly longer nose, a wider mouth."""
+    verts = list(head.data.vertices)
+    groups = {1: [], -1: []}
+    for v in verts:
+        co = v.co
+        if 1.488 < co.z < 1.562 and co.y < -0.068 and 0.010 < abs(co.x) < 0.064:
+            groups[1 if co.x > 0 else -1].append(v)
+    log(f"eye verts L {len(groups[-1])} R {len(groups[1])}")
+    for group in groups.values():
+        if len(group) < 10:
+            continue
+        c = Vector((0, 0, 0))
+        for v in group:
+            c += v.co
+        c /= len(group)
+        for v in group:
+            front = smoothstep(((-0.072) - v.co.y) / 0.045)
+            scale = 1.0 - 0.22 * (0.40 + 0.60 * front)
+            v.co.x = c.x + (v.co.x - c.x) * scale
+            v.co.z = c.z + (v.co.z - c.z) * scale
+            v.co.y += 0.0040 * front
+    for v in verts:
+        co = v.co
+        dx = co.x / 0.016
+        dz = (co.z - 1.508) / 0.028
+        d = math.sqrt(dx * dx + dz * dz)
+        if d < 1.0 and co.y < -0.082 and abs(co.x) < 0.022:
+            fall = (1.0 - d) ** 2
+            co.y -= 0.0055 * fall
+            if co.z < 1.50:
+                co.x *= 1.0 + 0.12 * fall
+    mouth = [v for v in verts if abs(v.co.x) < 0.032 and 1.450 < v.co.z < 1.505 and v.co.y < -0.078]
+    if len(mouth) >= 8:
+        cx = sum(v.co.x for v in mouth) / len(mouth)
+        cz = sum(v.co.z for v in mouth) / len(mouth)
+        for v in mouth:
+            v.co.x = cx + (v.co.x - cx) * 1.18
+            v.co.z = cz + (v.co.z - cz) * 1.10
+            if v.co.y < -0.088:
+                v.co.y -= 0.0025
+    head.data.update()
+    log(f"mouth verts adjusted {len(mouth)}")
+
+
+def warm_face(head):
     img = None
     for im in bpy.data.images:
         if im.size[0] >= 1024:
             img = im
             break
     if img is None:
-        log("no face texture found")
         return
     try:
         import numpy as np
     except Exception:
-        log("numpy missing, face texture left as imported")
         return
     px = np.array(img.pixels[:], dtype=np.float32).reshape(-1, 4)
     r, g, b = px[:, 0], px[:, 1], px[:, 2]
-    skin = (r > 0.32) & (r > b + 0.045) & (g > 0.18) & (b > 0.12)
-    px[skin, 0] = np.clip(r[skin] * 1.03 + 0.015, 0, 1)
-    px[skin, 1] = np.clip(g[skin] * 0.985 + 0.008, 0, 1)
-    px[skin, 2] = np.clip(b[skin] * 0.90, 0, 1)
+    skin = (r > 0.30) & (r > b + 0.05) & (g > 0.18)
+    px[skin, 0] = np.clip(r[skin] * 1.02 + 0.012, 0, 1)
+    px[skin, 1] = np.clip(g[skin] * 0.99 + 0.006, 0, 1)
+    px[skin, 2] = np.clip(b[skin] * 0.92, 0, 1)
     img.pixels.foreach_set(px.ravel())
     img.update()
-    log(f"warmed {int(skin.sum())} face-atlas texels")
-
-
-def soften_eyes(head):
-    """Pull the licensed doll-eye bulge in a little. Mild on purpose."""
-    verts = head.data.vertices
-    left, right = [], []
-    for v in verts:
-        co = v.co
-        if not (1.495 < co.z < 1.555 and co.y < -0.075):
-            continue
-        if 0.018 < co.x < 0.055:
-            left.append(v)
-        elif -0.055 < co.x < -0.018:
-            right.append(v)
-    log(f"eye verts L {len(left)} R {len(right)}")
-
-    def shrink(group, factor=0.90):
-        if len(group) < 12:
-            return
-        c = Vector((0, 0, 0))
-        for v in group:
-            c += v.co
-        c /= len(group)
-        for v in group:
-            # Stronger on the most forward verts (the cornea).
-            front = smoothstep(((-0.07) - v.co.y) / 0.045)
-            f = 1.0 - (1.0 - factor) * (0.45 + 0.55 * front)
-            v.co.x = c.x + (v.co.x - c.x) * f
-            v.co.z = c.z + (v.co.z - c.z) * f
-            v.co.y += 0.0025 * front  # sit the bulge back a touch
-    shrink(left)
-    shrink(right)
-    head.data.update()
 
 
 # ---------------------------------------------------------------------------
-# Shell
+# Closed unitard
 # ---------------------------------------------------------------------------
 
-def clean_skin(skin):
-    for mod in list(skin.modifiers):
-        skin.modifiers.remove(mod)
-    for vg in list(skin.vertex_groups):
-        skin.vertex_groups.remove(vg)
+def _loft(circles):
+    """circles: list of equal-length vertex-coord lists. Returns a closed mesh."""
+    n = len(circles[0])
     bm = bmesh.new()
-    bm.from_mesh(skin.data)
-    drop = [f for f in bm.faces if abs(f.calc_center_median().x) > 0.22 or f.calc_center_median().z < 0.86]
-    bmesh.ops.delete(bm, geom=drop, context="FACES")
-    bounds = [e for e in bm.edges if e.is_boundary]
-    if bounds:
-        bmesh.ops.holes_fill(bm, edges=bounds, sides=200)
-    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0015)
-    bm.to_mesh(skin.data)
-    bm.free()
-    skin.data.update()
-    activate(skin)
-    mod = skin.modifiers.new("Solid", "SOLIDIFY")
-    mod.thickness = 0.018
-    mod.offset = 1.0
-    bpy.ops.object.modifier_apply(modifier=mod.name)
-    log(f"skin cleaned verts {len(skin.data.vertices)} faces {len(skin.data.polygons)}")
+    rings = []
+    for pts in circles:
+        rings.append([bm.verts.new(p) for p in pts])
+    for i in range(len(rings) - 1):
+        for s in range(n):
+            s2 = (s + 1) % n
+            bm.faces.new((rings[i][s], rings[i][s2], rings[i + 1][s2], rings[i + 1][s]))
+    bm.faces.new(rings[-1])
+    bm.faces.new(list(reversed(rings[0])))
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    return bm
 
 
-def join_objs(objs, name):
-    objs = [o for o in objs if o is not None]
-    if not objs:
-        raise RuntimeError(f"nothing to join for {name}")
-    activate(objs[0])
-    for obj in objs[1:]:
-        obj.select_set(True)
-    if len(objs) > 1:
-        bpy.ops.object.join()
-    objs[0].name = name
-    return objs[0]
+def ring_z(center, rx, ry, n=24):
+    """Oval in X/Y. Front of the character is -Y."""
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        pts.append(center + Vector((math.cos(a) * rx, -math.sin(a) * ry, 0.0)))
+    return pts
 
 
-def ellipsoid_score(co):
-    # Tight skull. Hair cards sit outside this; the face box below keeps cheeks and features.
-    dx = (co.x + 0.020) / 0.090
-    dy = (co.y + 0.010) / 0.100
-    dz = (co.z - 1.505) / 0.100
-    return dx * dx + dy * dy + dz * dz
+def ring_axis(center, tangent, rx, ry, n=16):
+    tangent = tangent.normalized()
+    ref = Vector((0.0, 0.0, 1.0))
+    if abs(tangent.dot(ref)) > 0.92:
+        ref = Vector((0.0, 1.0, 0.0))
+    side = tangent.cross(ref).normalized()
+    binorm = side.cross(tangent).normalized()
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        pts.append(center + side * math.cos(a) * rx + binorm * math.sin(a) * ry)
+    return pts
 
 
-def keep_head_vert(co):
-    """Face, ears, and neck stay. The blonde hair shells sit outside this volume."""
-    if co.z < 1.430:
-        return True
-    if is_ear(co):
-        return True
-    # Eyes, nose, mouth, cheeks. The fringe line is above this, so blonde bangs drop off.
-    if 1.440 < co.z < 1.555 and co.y < -0.035 and abs(co.x) < 0.078:
-        return True
-    return ellipsoid_score(co) < 0.88
+def ring_xz(center, rx, rz, n=16):
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        pts.append(center + Vector((math.cos(a) * rx, 0.0, math.sin(a) * rz + rz * 0.15)))
+    return pts
 
 
-def classify_islands(parts):
-    """Split the licensed body mesh into head-region shells and hand shells.
-
-    Hair cards are removed afterwards by keep_head_vert, not by dropping whole islands,
-    because some cards share a boundary with the scalp.
-    """
-    head_parts, hand_parts = [], []
-    for obj in parts:
-        verts = obj.data.vertices
-        if not verts:
-            continue
-        zs = [v.co.z for v in verts]
-        avg_z = sum(zs) / len(zs)
-        if avg_z < 1.12 and max(zs) < 1.25:
-            hand_parts.append(obj)
-        else:
-            head_parts.append(obj)
-    log(
-        f"islands head-region {len(head_parts)} ({sum(len(o.data.vertices) for o in head_parts)} verts) "
-        f"hands {len(hand_parts)} ({sum(len(o.data.vertices) for o in hand_parts)} verts)"
-    )
-    return head_parts, hand_parts
-
-
-def build_limbs(arm, spec):
-    """Closed tubes along the bones. These overlap the torso so a later remesh welds them."""
+def build_unitard(arm, spec):
+    n_torso = 28
+    cx = -0.012
     parts = []
-    lh, _lt = bone_ht(arm, "mixamorig:LeftUpLeg")
-    rh, _rt = bone_ht(arm, "mixamorig:RightUpLeg")
-    mid = (lh + rh) * 0.5
-    parts.append(tube("Pelvis", [lh + Vector((0, 0, 0.04)), mid + Vector((0, 0, 0.05)), rh + Vector((0, 0, 0.04))],
-                      [0.105, 0.120, 0.105], segs=16))
-    parts.append(tube("Glute", [mid + Vector((0, 0.055, 0.03)), mid + Vector((0, -0.02, 0.04))],
-                      [0.095, 0.085], segs=14))
+    # One continuous torso. Bust volume is added afterwards on this same surface.
+    profile = [
+        (1.370, 0.050, 0.046),
+        (1.320, 0.078, 0.062),
+        (1.270, 0.112, 0.082),
+        (1.220, 0.132, 0.096),
+        (1.175, 0.142, 0.102),
+        (1.125, 0.118, 0.086),
+        (1.075, spec["waist_rx"] + 0.012, spec["waist_ry"] + 0.008),
+        (1.030, spec["waist_rx"], spec["waist_ry"]),
+        (0.985, spec["waist_rx"] + 0.018, spec["waist_ry"] + 0.012),
+        (0.935, spec["hip_rx"] * 0.92, 0.108),
+        (0.885, spec["hip_rx"], 0.118),
+        (0.835, spec["hip_rx"] * 0.90, 0.112),
+        (0.790, 0.100, 0.096),
+    ]
+    circles = [ring_z(Vector((cx, -0.012, z)), rx, ry, n_torso) for z, rx, ry in profile]
+    parts.append(mesh_from_bm("Torso", _loft(circles)))
 
-    for side in ("Left", "Right"):
+    def limb_loft(name, points, radii, n=16):
+        circles = []
+        for i, p in enumerate(points):
+            if i == 0:
+                tangent = points[1] - points[0]
+            elif i == len(points) - 1:
+                tangent = points[-1] - points[-2]
+            else:
+                tangent = points[i + 1] - points[i - 1]
+            circles.append(ring_axis(p, tangent, radii[i], radii[i] * 0.92, n))
+        return mesh_from_bm(name, _loft(circles))
+
+    for side, sign in (("Left", 1.0), ("Right", -1.0)):
         uh, ut = bone_ht(arm, f"mixamorig:{side}UpLeg")
         kh, kt = bone_ht(arm, f"mixamorig:{side}Leg")
-        fh, ft = bone_ht(arm, f"mixamorig:{side}Foot")
-        r0, r1 = spec["thigh_r0"], spec["thigh_r1"]
-        thigh_pts = [uh + Vector((0, 0, 0.07)), uh.lerp(ut, 0.45), ut]
-        parts.append(tube(f"Thigh{side}", thigh_pts, [r0 * 1.05, (r0 + r1) * 0.55, r1], segs=14))
-        calf_pts = [kh, kh.lerp(kt, 0.45), kt + Vector((0, 0, 0.02))]
-        parts.append(tube(f"Calf{side}", calf_pts, [r1 * 0.95, 0.050, 0.040], segs=12))
-        heel = Vector((fh.x, fh.y + 0.030, 0.040))
-        midfoot = Vector((fh.x * 0.4 + ft.x * 0.6, (fh.y + ft.y) * 0.5 - 0.01, 0.032))
-        toe = Vector((ft.x, min(ft.y, fh.y) - 0.055, 0.024))
-        parts.append(tube(f"Foot{side}", [kt + Vector((0, 0, 0.015)), heel, midfoot, toe],
-                          [0.040, 0.042, 0.038, 0.026], segs=12))
+        fh, _ft = bone_ht(arm, f"mixamorig:{side}Foot")
+        thigh_r = spec["thigh"]
+        # Start inside the pelvis so the remesh welds the leg on without a hole.
+        p0 = uh + Vector((0.0, 0.0, 0.06))
+        p1 = uh.lerp(ut, 0.35)
+        p2 = uh.lerp(ut, 0.70)
+        p3 = ut
+        parts.append(limb_loft(
+            f"Thigh{side}",
+            [p0, p1, p2, p3],
+            [thigh_r * 1.05, thigh_r, thigh_r * 0.82, thigh_r * 0.62],
+        ))
+        c0 = kh
+        c1 = kh.lerp(kt, 0.28)
+        c2 = kh.lerp(kt, 0.62)
+        c3 = Vector((fh.x, fh.y, 0.09))
+        parts.append(limb_loft(
+            f"Calf{side}",
+            [c0, c1, c2, c3],
+            [0.052, 0.058, 0.046, 0.034],
+        ))
+        # Foot: narrow ankle into a heel and a toe, not a boot cuff.
+        ankle = Vector((fh.x, fh.y, 0.085))
+        heel = Vector((fh.x, fh.y + 0.028, 0.032))
+        mid = Vector((fh.x, fh.y - 0.055, 0.026))
+        ball = Vector((fh.x, fh.y - 0.105, 0.022))
+        toe = Vector((fh.x, fh.y - 0.148, 0.014))
+        foot_circles = [
+            ring_xz(ankle, 0.032, 0.030),
+            ring_xz(heel, 0.036, 0.026),
+            ring_xz(mid, 0.034, 0.018),
+            ring_xz(ball, 0.038, 0.016),
+            ring_xz(toe, 0.026, 0.010),
+        ]
+        parts.append(mesh_from_bm(f"Foot{side}", _loft(foot_circles)))
 
         sh, _st = bone_ht(arm, f"mixamorig:{side}Shoulder")
         ah, at = bone_ht(arm, f"mixamorig:{side}Arm")
         eh, et = bone_ht(arm, f"mixamorig:{side}ForeArm")
-        # Start inboard of the shoulder so the tube sinks into the torso.
-        arm_pts = [sh.lerp(ah, 0.15), ah, ah.lerp(at, 0.5), at]
-        parts.append(tube(f"Arm{side}", arm_pts, [0.062, 0.052, 0.046, 0.040], segs=12))
-        fore_pts = [eh, eh.lerp(et, 0.55), et.lerp(eh, 0.08)]
-        parts.append(tube(f"Fore{side}", fore_pts, [0.040, 0.036, 0.034], segs=12))
+        arm_pts = [sh.lerp(ah, 0.05), ah, ah.lerp(at, 0.55), at]
+        parts.append(limb_loft(f"Arm{side}", arm_pts, [0.058, 0.050, 0.044, 0.038]))
+        fore_pts = [eh, eh.lerp(et, 0.5), et.lerp(eh, 0.12)]
+        parts.append(limb_loft(f"Fore{side}", fore_pts, [0.038, 0.034, 0.031]))
 
-    # A core through the torso closes the underbust gap in the licensed skin shell.
-    sp_h, _sp_t = bone_ht(arm, "mixamorig:Spine")
-    s2_h, _s2_t = bone_ht(arm, "mixamorig:Spine2")
-    parts.append(tube("Core", [sp_h + Vector((0, 0, -0.02)), s2_h + Vector((0, -0.02, 0.0))],
-                      [0.100, 0.090], segs=14))
-    nk, nt = bone_ht(arm, "mixamorig:Neck")
-    parts.append(tube("Neck", [nk + Vector((0, 0, -0.04)), nk.lerp(nt, 0.35)], [0.058, 0.048], segs=12))
-    limb = join_objs(parts, "Holly_Limbs")
-    log(f"limbs verts {len(limb.data.vertices)} faces {len(limb.data.polygons)}")
-    return limb
+    # Solid fabric gusset so the crotch stays a closed panel instead of a cleft.
+    gusset = bmesh.new()
+    bmesh.ops.create_uvsphere(gusset, u_segments=20, v_segments=14, radius=1.0)
+    for v in gusset.verts:
+        v.co.x *= 0.055
+        v.co.y *= 0.050
+        v.co.z *= 0.040
+        v.co += Vector((cx, -0.005, 0.83))
+    parts.append(mesh_from_bm("Gusset", gusset))
 
-
-def fuse_shell(limbs, skin):
-    activate(limbs)
-    skin.select_set(True)
-    limbs.select_set(True)
-    bpy.ops.object.join()
-    limbs.data.remesh_voxel_size = 0.0085
-    limbs.data.remesh_voxel_adaptivity = 0.0
+    body = join_objs(parts, "Holly_Shell")
+    activate(body)
+    body.data.remesh_voxel_size = 0.0085
+    body.data.remesh_voxel_adaptivity = 0.0
     bpy.ops.object.voxel_remesh()
-    activate(limbs)
-    mod = limbs.modifiers.new("Smooth", "SMOOTH")
-    mod.factor = 0.40
-    mod.iterations = 5
+    mod = body.modifiers.new("Smooth", "SMOOTH")
+    mod.factor = 0.45
+    mod.iterations = 6
     bpy.ops.object.modifier_apply(modifier=mod.name)
-    # Keep the neck under the jaw. The head mesh owns the face.
-    bm = bmesh.new()
-    bm.from_mesh(limbs.data)
-    high = [v for v in bm.verts if v.co.z > 1.370]
-    if high:
-        bmesh.ops.delete(bm, geom=high, context="VERTS")
-    bounds = [e for e in bm.edges if e.is_boundary]
-    if bounds:
-        bmesh.ops.holes_fill(bm, edges=bounds, sides=200)
-    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-    bm.to_mesh(limbs.data)
-    bm.free()
-    limbs.data.update()
-    log(f"fused shell verts {len(limbs.data.vertices)} faces {len(limbs.data.polygons)}")
-    return limbs
+    seal(body)
+    shape_bust_and_crotch(body, spec)
+    flatten_soles(body)
+    seal(body)
+    fix_back_normals(body)
+    n_open = boundary_count(body)
+    log(f"unitard verts {len(body.data.vertices)} faces {len(body.data.polygons)} open_edges {n_open}")
+    if n_open:
+        raise RuntimeError(f"unitard still open ({n_open} boundary edges)")
+    return body
 
 
-def arm_segments(arm):
-    segs = []
-    for side in ("Left", "Right"):
-        for bone in ("Shoulder", "Arm", "ForeArm", "Hand"):
-            name = f"mixamorig:{side}{bone}"
-            if name in arm.data.bones:
-                segs.append(bone_ht(arm, name))
-    return segs
-
-
-def is_arm_vert(co, segs):
-    if co.z < 0.70 or co.z > 1.36:
-        return False
-    d = min(dist_point_segment(co, a, b) for a, b in segs)
-    return d < 0.065 and abs(co.x) > 0.12
-
-
-def sculpt_shell(obj, arm, spec):
-    segs = arm_segments(arm)
-    cx = -0.01
-    spine_y = -0.01
-
-    def snap():
-        xs_b, ys_b, xs_w, xs_h = [], [], [], []
-        for v in obj.data.vertices:
-            co = v.co
-            if is_arm_vert(co, segs):
-                continue
-            if 1.15 <= co.z <= 1.29 and co.y < 0.0 and abs(co.x) < 0.24:
-                xs_b.append(co.x)
-                ys_b.append(co.y)
-            if 1.015 <= co.z <= 1.085 and abs(co.x) < 0.18:
-                xs_w.append(co.x)
-            if 0.84 <= co.z <= 0.96 and abs(co.x) < 0.22:
-                xs_h.append(co.x)
-        def width(xs):
-            return (max(xs) - min(xs)) if xs else 0.0
-        return {
-            "bust_w": width(xs_b),
-            "bust_front": min(ys_b) if ys_b else 0.0,
-            "waist_w": width(xs_w),
-            "hip_w": width(xs_h),
-        }
-
-    for iteration in range(8):
-        m = snap()
-        log(f"sculpt {iteration} {m}")
-        for v in obj.data.vertices:
-            co = v.co
-            if is_arm_vert(co, segs):
-                continue
-            # Bust: grow width and forward projection around each breast.
-            bw = band_weight(co.z, 1.14, 1.30, 0.035)
-            if bw > 0 and co.y < 0.02 and abs(co.x) < 0.24:
-                side = 1.0 if co.x >= cx else -1.0
-                breast_x = cx + side * 0.090
-                radial = math.sqrt((co.x - breast_x) ** 2 + (co.z - 1.215) ** 2)
-                fall = bw * smoothstep(1.0 - radial / 0.14)
-                if m["bust_w"] > 0.05:
-                    need_w = spec["bust_width"] - m["bust_w"]
-                    co.x += side * max(-0.004, min(0.008, need_w * 0.35)) * fall
-                need_f = spec["bust_front"] - m["bust_front"]  # negative if we must go further forward
-                co.y += max(-0.012, min(0.008, need_f * 0.45)) * fall * smoothstep((-co.y) / 0.08)
-            # Waist: scale toward the spine.
-            ww = band_weight(co.z, 1.005, 1.095, 0.03)
-            if ww > 0 and abs(co.x - cx) < 0.18 and m["waist_w"] > 0.05:
-                scale = spec["waist_width"] / m["waist_w"]
-                scale = max(0.90, min(1.08, scale))
-                # Partial step.
-                scale = 1.0 + (scale - 1.0) * 0.55 * ww
-                co.x = cx + (co.x - cx) * scale
-                co.y = spine_y + (co.y - spine_y) * (0.65 + 0.35 * scale)
-            # Hips.
-            hw = band_weight(co.z, 0.84, 0.97, 0.03)
-            if hw > 0 and abs(co.x - cx) < 0.22 and m["hip_w"] > 0.05:
-                scale = spec["hip_width"] / m["hip_w"]
-                scale = max(0.92, min(1.10, scale))
-                scale = 1.0 + (scale - 1.0) * 0.5 * hw
-                co.x = cx + (co.x - cx) * scale
-        obj.data.update()
-
-    # Smooth the groin into a featureless bridge and soften sculpt ridges.
+def boundary_count(obj):
     bm = bmesh.new()
     bm.from_mesh(obj.data)
-    groin = []
-    torso = []
-    for v in bm.verts:
-        if 0.72 < v.co.z < 0.98 and abs(v.co.x) < 0.09 and -0.04 < v.co.y < 0.06:
-            groin.append(v)
-        if 0.90 < v.co.z < 1.36 and abs(v.co.x) < 0.22:
-            torso.append(v)
-    if groin:
-        bmesh.ops.smooth_vert(bm, verts=groin, factor=0.65, use_axis_x=True, use_axis_y=True, use_axis_z=True)
-    if torso:
-        bmesh.ops.smooth_vert(bm, verts=torso, factor=0.18, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    n = sum(1 for e in bm.edges if e.is_boundary)
+    bm.free()
+    return n
+
+
+def seal(obj):
+    for _ in range(3):
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bounds = [e for e in bm.edges if e.is_boundary]
+        if not bounds:
+            bm.free()
+            return
+        bmesh.ops.holes_fill(bm, edges=bounds, sides=500)
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+
+
+def fix_back_normals(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    backs = [f for f in bm.faces if f.calc_center_median().y > 0.04 and 0.95 < f.calc_center_median().z < 1.30]
+    if backs:
+        avg = sum(f.normal.y for f in backs) / len(backs)
+        if avg < 0:
+            bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+            log("flipped unitard normals")
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     bm.to_mesh(obj.data)
     bm.free()
+    obj.data.update()
 
-    # Flat soles on the floor.
+
+def shape_bust_and_crotch(obj, spec):
+    """Bust grows out of the chest wall. The gusset is smoothed into one fabric panel."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    chest = []
+    medial = []
+    for v in bm.verts:
+        co = v.co
+        if co.y < 0.02 and 1.08 < co.z < 1.30 and abs(co.x) < 0.20:
+            chest.append(v)
+        if abs(co.x) < 0.08 and 0.70 < co.z < 1.02:
+            medial.append(v)
+    push = spec["bust_push"]
+    for v in chest:
+        co = v.co
+        best = 0.0
+        for sign in (-1.0, 1.0):
+            dx = (co.x - sign * 0.072) / 0.105
+            dz = (co.z - 1.195) / 0.078
+            d = dx * dx + dz * dz
+            best = max(best, math.exp(-d * 1.15))
+        # Underbust falls off so the bust returns into the ribs instead of a shelf.
+        tuck = smoothstep((co.z - 1.085) / 0.07)
+        fall = best * tuck
+        co.y -= push * fall
+        co.x += (0.012 if co.x > 0 else -0.012) * fall
+    if chest:
+        bmesh.ops.smooth_vert(bm, verts=chest, factor=0.35, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    # Close the cleft. A unitard gusset is one smooth panel, front and back.
+    # Light smooth only. Pinching x flat turned the pelvis into a panel and opened a slit when sitting.
+    if medial:
+        bmesh.ops.smooth_vert(
+            bm, verts=medial, factor=0.55, use_axis_x=True, use_axis_y=True, use_axis_z=True
+        )
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def flatten_soles(obj):
     for v in obj.data.vertices:
-        if v.co.z < 0.018 and abs(v.co.x) < 0.22 and v.co.y < 0.08:
+        if v.co.z < 0.016 and abs(v.co.x) < 0.22 and v.co.y < 0.12:
             v.co.z = 0.0
     obj.data.update()
-    final = snap()
-    log(f"sculpt final {final}")
-    return final
 
 
 def bind_shell(obj, arm, mat):
@@ -613,201 +676,138 @@ def bind_shell(obj, arm, mat):
     arm.select_set(True)
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.parent_set(type="ARMATURE_AUTO")
-    log(f"shell groups {len(obj.vertex_groups)}")
+    log(f"unitard groups {len(obj.vertex_groups)}")
 
 
 # ---------------------------------------------------------------------------
-# Hair
+# Hair — all dark brown, built new, none of the blonde bob
 # ---------------------------------------------------------------------------
 
 def hair_mat():
-    return make_material("HollyHair", (0.055, 0.028, 0.018), 0.52, 0.0)
+    return make_material("HollyHair", (0.045, 0.024, 0.015), 0.55, 0.0)
 
 
 def clip_mat():
-    return make_material("HollyClip", (0.42, 0.16, 0.045), 0.34, 0.08)
+    return make_material("HollyClip", (0.40, 0.15, 0.04), 0.38, 0.05)
 
 
 def ribbon_mat():
-    return make_material("HollyRibbon", (0.015, 0.015, 0.016), 0.28, 0.0)
-
-
-def solidify_bm(bm, thickness):
-    faces = list(bm.faces)
-    if faces:
-        bmesh.ops.solidify(bm, geom=faces, thickness=thickness)
-    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    return make_material("HollyRibbon", (0.012, 0.012, 0.013), 0.22, 0.0)
 
 
 def sheet(name, points_uv, nu, nv, thickness=0.004):
-    """points_uv: callable (u, v) -> Vector, u and v in 0..1."""
-    bm = bmesh.new()
-    vert_grid = []
+    """Two-sided sheet with an explicit normal. Does not use solidify (that exploded)."""
+    pts = []
     for j in range(nv):
+        v = 0.0 if nv == 1 else j / (nv - 1)
         row = []
-        v = j / (nv - 1)
         for i in range(nu):
-            u = i / (nu - 1)
-            row.append(bm.verts.new(points_uv(u, v)))
-        vert_grid.append(row)
-    bm.verts.ensure_lookup_table()
-    for j in range(nv - 1):
-        for i in range(nu - 1):
-            bm.faces.new((vert_grid[j][i], vert_grid[j][i + 1], vert_grid[j + 1][i + 1], vert_grid[j + 1][i]))
-    solidify_bm(bm, thickness)
-    return mesh_from_bm(name, bm)
-
-
-def tube(name, points, radii, segs=12):
-    bm = bmesh.new()
-    rings = []
-    for i, p in enumerate(points):
-        if i == 0:
-            tangent = (points[1] - points[0]).normalized()
-        elif i == len(points) - 1:
-            tangent = (points[-1] - points[-2]).normalized()
+            u = 0.0 if nu == 1 else i / (nu - 1)
+            row.append(Vector(points_uv(u, v)))
+        pts.append(row)
+    nrm = Vector((0.0, -1.0, 0.0))
+    if nu > 1 and nv > 1:
+        nrm = (pts[0][1] - pts[0][0]).cross(pts[1][0] - pts[0][0])
+        if nrm.length < 1e-8:
+            nrm = Vector((0.0, -1.0, 0.0))
         else:
-            tangent = (points[i + 1] - points[i - 1]).normalized()
-        up = Vector((0, 1, 0))
-        if abs(tangent.dot(up)) > 0.9:
-            up = Vector((1, 0, 0))
-        side = tangent.cross(up).normalized()
-        binorm = side.cross(tangent).normalized()
-        ring = []
-        for s in range(segs):
-            ang = 2 * math.pi * s / segs
-            co = p + (side * math.cos(ang) + binorm * math.sin(ang)) * radii[i]
-            ring.append(bm.verts.new(co))
-        rings.append(ring)
-    for i in range(len(rings) - 1):
-        for s in range(segs):
-            s2 = (s + 1) % segs
-            bm.faces.new((rings[i][s], rings[i][s2], rings[i + 1][s2], rings[i + 1][s]))
-    # caps
-    bm.faces.new(rings[0])
-    bm.faces.new(list(reversed(rings[-1])))
+            nrm.normalize()
+    bm = bmesh.new()
+    front, back = [], []
+    for row in pts:
+        front.append([bm.verts.new(p + nrm * (thickness * 0.5)) for p in row])
+        back.append([bm.verts.new(p - nrm * (thickness * 0.5)) for p in row])
+
+    def quads(grid, flip):
+        for j in range(nv - 1):
+            for i in range(nu - 1):
+                face = (grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i])
+                bm.faces.new(tuple(reversed(face)) if flip else face)
+
+    if nu > 1 and nv > 1:
+        quads(front, False)
+        quads(back, True)
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     return mesh_from_bm(name, bm)
 
 
-def scalp_cap(name, open_front=True, bangs=False):
+def finish_hair(obj, mat, arm, falloff=None):
+    assign_mat(obj, mat)
+    if falloff is None:
+        weight_constant(obj, "mixamorig:Head")
+    else:
+        weight_falloff_z(obj, falloff[0], falloff[1], "mixamorig:Head", "mixamorig:Spine2")
+    add_armature(obj, arm)
+    return obj
+
+
+def hair_cap(name, bare_forehead):
+    """Dark brown cap on a fixed skull. Not copied off the shredded source hair."""
     bm = bmesh.new()
     bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=16, radius=1.0)
-    # Scale into a head-sized cap. Keep the upper/back shell.
-    keep = []
+    center = Vector((-0.012, -0.008, 1.535))
     for v in bm.verts:
-        v.co.x = v.co.x * 0.105 - 0.012
-        v.co.y = v.co.y * 0.118 - 0.012
-        v.co.z = v.co.z * 0.125 + 1.545
-        drop = False
-        if open_front and v.co.y < -0.035 and v.co.z < 1.600:
-            drop = True
-        if not bangs and v.co.y < -0.010 and v.co.z < 1.585:
-            drop = True  # clear forehead for the ponytail look
-        if v.co.z < 1.430:
-            drop = True
-        if not drop:
-            keep.append(v)
-    drop_verts = [v for v in bm.verts if v not in set(keep)]
-    bmesh.ops.delete(bm, geom=drop_verts, context="VERTS")
-    solidify_bm(bm, 0.006)
+        v.co.x = v.co.x * 0.095 + center.x
+        v.co.y = v.co.y * 0.102 + center.y
+        v.co.z = v.co.z * 0.108 + center.z
+    drop = []
+    for v in bm.verts:
+        co = v.co
+        # Crown and back only. The face stays clear; bangs are a separate fringe.
+        kill = co.z < 1.560 or co.y < -0.01
+        if kill:
+            drop.append(v)
+    bmesh.ops.delete(bm, geom=drop, context="VERTS")
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     return mesh_from_bm(name, bm)
 
 
-def head_bounds(head):
-    xs, ys, zs = [], [], []
-    for v in head.data.vertices:
-        xs.append(v.co.x)
-        ys.append(v.co.y)
-        zs.append(v.co.z)
-    return min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)
+def head_back_point(head):
+    verts = [v.co for v in head.data.vertices if v.co.z > 1.48]
+    if not verts:
+        return Vector((-0.01, 0.06, 1.55))
+    return max(verts, key=lambda c: c.y)
 
 
-def build_halfup_hair(arm, head, hmat, cmat):
-    """Claw clip on the recolored source hair. The bob itself is the hair mass."""
-    x0, x1, _y0, y1, _z0, z1 = head_bounds(head)
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1.0)
-    for v in bm.verts:
-        v.co.x *= 0.046
-        v.co.y *= 0.022
-        v.co.z *= 0.034
-        v.co += Vector(((x0 + x1) * 0.5, max(y1 - 0.02, 0.02), z1 - 0.02))
-    clip = mesh_from_bm("Holly_ClawClip", bm)
-    assign_mat(clip, cmat)
-    weight_constant(clip, [("mixamorig:Head", 1.0)])
-    add_armature(clip, arm)
-    return [clip]
+def build_halfup(arm, head, hmat, cmat):
+    """Claw only, behind the skull. The source hair stays on the head and is recolored."""
+    back = Vector((-0.012, 0.110, 1.500))
+
+    def claw_uv(u, v):
+        ang = -0.7 + u * 1.4
+        x = math.sin(ang) * 0.040
+        z = math.cos(ang) * 0.012
+        y = (v - 0.5) * 0.012
+        return Vector((x, y, z)) + back
+
+    return [finish_hair(sheet("Holly_ClawClip", claw_uv, 12, 3, 0.006), cmat, arm)]
 
 
-def build_ponytail_hair(arm, head, hmat, rmat):
-    parts = []
-    _x0, _x1, _y0, y1, _z0, z1 = head_bounds(head)
-    # Low ponytail from the nape, falling down the back. Slightly to her left.
-    base = Vector((0.02, max(y1, 0.02) + 0.03, z1 - 0.16))
-    pts = []
-    rad = []
-    for i in range(10):
-        t = i / 9
-        pts.append(base + Vector((0.04 * t, 0.03 + 0.04 * t, -0.40 * t)))
-        rad.append(0.026 * (1 - t) + 0.012 * t)
-    pony = tube("Holly_Ponytail", pts, rad, segs=12)
-    assign_mat(pony, hmat)
-    weight_falloff_z(pony, 1.05, 1.46, "mixamorig:Head", "mixamorig:Spine2")
-    add_armature(pony, arm)
-    parts.append(pony)
+def build_ponytail(arm, head, hmat, rmat):
+    """A flat tail and a small bow, both behind the head. No ring in front of the face."""
+    nape = Vector((-0.01, 0.115, 1.450))
 
-    # Black satin bow, large enough to read at full-body scale. Opaque.
-    def bow_loop(name, rot_z):
-        bm = bmesh.new()
-        nu, nv = 18, 8
-        R, r = 0.045, 0.010
-        grid = []
-        for j in range(nv):
-            row = []
-            for i in range(nu):
-                u = 2 * math.pi * i / nu
-                v = 2 * math.pi * j / nv
-                x = (R + r * math.cos(v)) * math.cos(u)
-                y = r * math.sin(v)
-                z = (R + r * math.cos(v)) * math.sin(u)
-                co = Vector((x, y, z))
-                co.rotate(Vector((0, 0, 1)).rotation_difference(Vector((0, 0, 1))))  # no-op keeps import quiet
-                # yaw the loop
-                ca, sa = math.cos(rot_z), math.sin(rot_z)
-                co = Vector((co.x * ca - co.y * sa, co.x * sa + co.y * ca, co.z))
-                co += Vector((0.06, max(y1, 0.02) + 0.02, z1 - 0.12))
-                row.append(bm.verts.new(co))
-            grid.append(row)
-        for j in range(nv - 1):
-            for i in range(nu):
-                i2 = (i + 1) % nu
-                bm.faces.new((grid[j][i], grid[j][i2], grid[j + 1][i2], grid[j + 1][i]))
-        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-        return mesh_from_bm(name, bm)
-
-    loops = [bow_loop("Holly_BowA", 0.9), bow_loop("Holly_BowB", -0.5)]
-    # Two short ribbon tails.
-    def tail_uv(u, v, side=1.0):
-        x = 0.05 + side * (0.01 + v * 0.012) + (u - 0.5) * 0.018
-        y = max(y1, 0.02) + 0.03 + v * 0.01
-        z = (z1 - 0.14) - v * 0.12
+    def tail_uv(u, v):
+        x = nape.x + (u - 0.5) * 0.028
+        y = nape.y + v * 0.006
+        z = nape.z - v * 0.32
         return Vector((x, y, z))
 
-    tails = [
-        sheet("Holly_BowTailA", lambda u, v: tail_uv(u, v, 1), 3, 8, 0.002),
-        sheet("Holly_BowTailB", lambda u, v: tail_uv(u, v, -1), 3, 8, 0.002),
-    ]
-    for obj in loops + tails:
-        assign_mat(obj, rmat)
-        weight_constant(obj, [("mixamorig:Head", 1.0)])
-        add_armature(obj, arm)
-        parts.append(obj)
+    parts = [finish_hair(sheet("Holly_Ponytail", tail_uv, 4, 12, 0.004), hmat, arm, (nape.z - 0.32, nape.z))]
+
+    def bow_uv(u, v):
+        # Two small loops drawn as a single shallow ribbon behind the nape.
+        x = nape.x + (u - 0.5) * 0.055
+        y = nape.y
+        z = nape.z + 0.012 + math.sin(u * math.pi) * 0.018
+        return Vector((x, y, z))
+
+    parts.append(finish_hair(sheet("Holly_Bow", bow_uv, 10, 2, 0.003), rmat, arm))
     return parts
 
 
 # ---------------------------------------------------------------------------
-# Grounding
+# Grounding — constant offset when the whole clip is level, no new keys
 # ---------------------------------------------------------------------------
 
 def low_vertex_indices(obj, zmax=0.42):
@@ -834,95 +834,66 @@ def fcurve(action, path, index):
     return None
 
 
-def shift_keys(fc, frame_delta):
-    """Add a delta to keys near the given frames. Insert if a frame has no key."""
-    for frame, delta in frame_delta.items():
-        found = False
-        for kp in fc.keyframe_points:
-            if abs(kp.co.x - frame) < 0.05:
-                kp.co.y += delta
-                found = True
-                break
-        if not found:
-            base = fc.evaluate(frame) if len(fc.keyframe_points) else 0.0
-            fc.keyframe_points.insert(frame, base + delta, options={"FAST"})
-    fc.update()
-
-
 def ground_action(arm, action, shell, indices):
     path = 'pose.bones["mixamorig:Hips"].location'
     arm.animation_data.action = action
-    start = int(round(action.frame_range[0]))
-    # Probe which location axis moves the feet in world Z.
     scene = bpy.context.scene
+    start = int(round(action.frame_range[0]))
     scene.frame_set(start)
     base = foot_min_z(shell, indices)
-    best_i, best_sens = None, 0.0
+    best_i, best_sens = 1, 0.0
     for index in (0, 1, 2):
         fc = fcurve(action, path, index)
-        created = False
-        if fc is None:
-            fc = action.fcurves.new(path, index=index)
-            fc.keyframe_points.insert(start, 0.0)
-            created = True
-        shift_keys(fc, {start: 0.04})
-        scene.frame_set(start)
+        if fc is None or len(fc.keyframe_points) == 0:
+            continue
+        # Probe one existing key and restore it.
+        kp = fc.keyframe_points[0]
+        probe_frame = int(round(kp.co.x))
+        scene.frame_set(probe_frame)
+        base = foot_min_z(shell, indices)
+        kp.co.y += 0.04
+        fc.update()
+        scene.frame_set(probe_frame)
         moved = foot_min_z(shell, indices)
-        shift_keys(fc, {start: -0.04})
+        kp.co.y -= 0.04
+        fc.update()
+        scene.frame_set(probe_frame)
         sens = (moved - base) / 0.04
-        log(f"{action.name} axis {index} sens {sens:.4f}")
         if abs(sens) > abs(best_sens):
             best_sens, best_i = sens, index
-        if created and abs(sens) < 0.2:
-            action.fcurves.remove(fc)
-    if best_i is None or abs(best_sens) < 0.2:
-        log(f"{action.name} grounding skipped (no usable hips axis)")
-        return
     fc = fcurve(action, path, best_i)
-    if fc is None:
-        fc = action.fcurves.new(path, index=best_i)
-    frames = list(range(start, int(round(action.frame_range[1])) + 1))
-    befores = []
+    if fc is None or abs(best_sens) < 0.2:
+        log(f"{action.name} grounding skipped")
+        return
+    frames = sorted({int(round(kp.co.x)) for kp in fc.keyframe_points})
+    if not frames:
+        frames = list(range(start, int(round(action.frame_range[1])) + 1, 5))
+    soles = []
     for frame in frames:
         scene.frame_set(frame)
-        befores.append(foot_min_z(shell, indices))
-    # Already on the floor: do not insert new keys. Inserting onto a sparse
-    # curve ramps the hips and lifts the later frames.
-    if max(abs(z) for z in befores) <= 0.012:
-        log(f"{action.name} already grounded ({min(befores):.4f}..{max(befores):.4f}), clip left as retargeted")
+        soles.append(foot_min_z(shell, indices))
+    if max(abs(z) for z in soles) <= 0.008:
+        log(f"{action.name} soles already {min(soles):.4f}..{max(soles):.4f}")
         return
-    deltas = {}
-    for frame, mz in zip(frames, befores):
-        if abs(mz) > 0.004:
-            deltas[frame] = max(-0.08, min(0.08, -mz / best_sens))
-    # Add the same offset onto existing keys only.
-    if deltas and len(fc.keyframe_points) > 0:
+    if max(soles) - min(soles) < 0.008:
+        delta = -sum(soles) / len(soles) / best_sens
         for kp in fc.keyframe_points:
-            nearest = min(deltas, key=lambda fr: abs(fr - kp.co.x))
-            if abs(nearest - kp.co.x) <= 1.0:
-                kp.co.y += deltas[nearest]
+            kp.co.y += delta
         fc.update()
-    after = []
-    for frame in frames[:: max(1, len(frames) // 6)]:
-        scene.frame_set(frame)
-        after.append(round(foot_min_z(shell, indices), 4))
-    log(f"{action.name} sole before {min(befores):.4f}..{max(befores):.4f} sample-after {after}")
-
-
-# ---------------------------------------------------------------------------
-# Build one look
-# ---------------------------------------------------------------------------
-
-def delete_unwanted(keep):
-    keep = set(keep)
-    for obj in list(bpy.data.objects):
-        if obj not in keep:
-            bpy.data.objects.remove(obj, do_unlink=True)
+        log(f"{action.name} constant hip shift {delta:.4f}")
+        return
+    by_frame = dict(zip(frames, soles))
+    for kp in fc.keyframe_points:
+        frame = min(by_frame, key=lambda fr: abs(fr - kp.co.x))
+        if abs(frame - kp.co.x) <= 1.0 and abs(by_frame[frame]) > 0.004:
+            kp.co.y += max(-0.08, min(0.08, -by_frame[frame] / best_sens))
+    fc.update()
+    scene.frame_set(frames[len(frames) // 2])
+    log(f"{action.name} mid sole now {foot_min_z(shell, indices):.4f}")
 
 
 def setup_nla(arm):
     ad = arm.animation_data
-    # Rename the imported actions. They come in as Idle_Armature etc.
     for action in list(bpy.data.actions):
         low = action.name.lower()
         if low.startswith("idle"):
@@ -939,101 +910,69 @@ def setup_nla(arm):
         track = ad.nla_tracks.new()
         track.name = name
         track.strips.new(name, int(action.frame_range[0]), action)
-        track.mute = False
 
 
-def measure_world(shell, head, hair_objs):
-    def verts_of(obj):
-        mw = obj.matrix_world
-        return [mw @ v.co for v in obj.data.vertices]
+def delete_unwanted(keep):
+    keep = set(keep)
+    for obj in list(bpy.data.objects):
+        if obj not in keep:
+            bpy.data.objects.remove(obj, do_unlink=True)
 
-    sv = verts_of(shell)
-    hv = verts_of(head)
-    hair_top = 0.0
-    for obj in hair_objs:
-        if obj.data.vertices:
-            hair_top = max(hair_top, max((obj.matrix_world @ v.co).z for v in obj.data.vertices))
-    sole = min(v.z for v in sv)
-    # Chin: front of the face, low, near the midline.
-    chin_cands = [v for v in hv if v.y < -0.06 and abs(v.x) < 0.03 and 1.38 < v.z < 1.52]
-    chin_z = min(v.z for v in chin_cands) if chin_cands else min(v.z for v in hv)
-    skull = [v for v in hv if not is_hair_vert(v)]
-    skull_top = max(v.z for v in skull) if skull else max(v.z for v in hv)
-    crown = max(skull_top, hair_top, max(v.z for v in hv))
 
-    def band(z0, z1, pred=None):
-        sel = [v for v in sv if z0 <= v.z <= z1 and (pred(v) if pred else True)]
-        if not sel:
-            return None
-        xs = [v.x for v in sel]
-        ys = [v.y for v in sel]
-        return {
-            "width": max(xs) - min(xs),
-            "depth": max(ys) - min(ys),
-            "front": min(ys),
-            "n": len(sel),
-        }
-
-    torso = lambda v: abs(v.x) < 0.24
-    height = crown - sole
-    head_len = max(0.001, skull_top - chin_z)
+def measure_shell(shell):
+    xs_b, ys_b, xs_w, xs_h = [], [], [], []
+    for v in shell.data.vertices:
+        co = v.co
+        if 1.14 <= co.z <= 1.28 and co.y < 0.0 and abs(co.x) < 0.20:
+            xs_b.append(co.x)
+            ys_b.append(co.y)
+        if 1.015 <= co.z <= 1.07 and abs(co.x) < 0.14:
+            xs_w.append(co.x)
+        if 0.84 <= co.z <= 0.96 and abs(co.x) < 0.20:
+            xs_h.append(co.x)
+    def width(xs):
+        return (max(xs) - min(xs)) if xs else 0.0
     return {
-        "sole_z": round(sole, 4),
-        "chin_z": round(chin_z, 4),
-        "skull_top": round(skull_top, 4),
-        "crown_z": round(crown, 4),
-        "height_m": round(height, 4),
-        "head_len_m": round(head_len, 4),
-        "heads_tall": round(height / head_len, 2),
-        "bust": band(1.15, 1.29, lambda v: torso(v) and v.y < 0.02),
-        "waist": band(1.015, 1.085, lambda v: abs(v.x) < 0.145),
-        "hips": band(0.84, 0.96, lambda v: abs(v.x) < 0.24),
-        "shell_tris": sum(len(p.vertices) - 2 for p in shell.data.polygons),
-        "head_tris": sum(len(p.vertices) - 2 for p in head.data.polygons),
-        "hair_tris": sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in hair_objs),
+        "bust_w": round(width(xs_b), 4),
+        "bust_front": round(min(ys_b), 4) if ys_b else None,
+        "waist_w": round(width(xs_w), 4),
+        "hip_w": round(width(xs_h), 4),
+        "open_edges": boundary_count(shell),
+        "sole": round(min(v.co.z for v in shell.data.vertices), 4),
     }
 
 
 def build_look(key, spec):
     log(f"==== build {key} ====")
     arm = fresh_import()
-    body = bpy.data.objects["Hailey_Body"]
-    skin = bpy.data.objects["Hailey_Skin"]
-    parts = separate_loose(body)
-    head_parts, hand_parts = classify_islands(parts)
-    if not head_parts or not hand_parts:
-        raise RuntimeError(f"split failed head {len(head_parts)} hands {len(hand_parts)}")
-    head = join_objs(head_parts, "Holly_Head")
-    hands_obj = join_objs(hand_parts, "Holly_Hands")
-    warm_face_texture()
-    # Roughness up a little so the face is less plastic, if the node exists.
+    head, hands = extract_head_hands(bpy.data.objects["Hailey_Body"])
+    # Leave the licensed face intact. Stripping the card hair was deleting the
+    # front of the face along with it.
+    warm_face(head)
     for mat in head.data.materials:
         if mat and mat.use_nodes:
             bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if bsdf and "Roughness" in bsdf.inputs and not bsdf.inputs["Roughness"].is_linked:
-                bsdf.inputs["Roughness"].default_value = 0.58
+                bsdf.inputs["Roughness"].default_value = 0.62
 
-    shell_mat = make_material("MannequinShell", (0.66, 0.56, 0.48), 0.78, 0.0)
-    assign_mat(hands_obj, shell_mat)
-    clean_skin(skin)
-    limbs = build_limbs(arm, spec)
-    shell = fuse_shell(limbs, skin)
-    shell.name = "Holly_Shell"
-    measures = sculpt_shell(shell, arm, spec)
-    bind_shell(shell, arm, shell_mat)
+    unitard = make_material("Unitard", UNITARD_COLOR, 0.94, 0.0)
+    shell = build_unitard(arm, spec)
+    bind_shell(shell, arm, unitard)
+    assign_mat(hands, unitard)
+    # Hands already carry the licensed skin weights and an armature modifier.
+    if not any(m.type == "ARMATURE" for m in hands.modifiers):
+        add_armature(hands, arm)
 
     hmat = hair_mat()
-    recolor_hair(head, hmat, drop_bangs=(spec["hair"] == "ponytail"))
-    if len(head.data.polygons) < 1500:
-        raise RuntimeError(f"face was lost ({len(head.data.polygons)} faces left)")
-    if spec["hair"] == "halfup":
-        hair = build_halfup_hair(arm, head, hmat, clip_mat())
-    else:
-        hair = build_ponytail_hair(arm, head, hmat, ribbon_mat())
+    # Added hair sheets kept covering the face. The head keeps the licensed
+    # hair for now, with the cards in front of the lips removed by strip_hair.
+    hair = []
 
-    # Remove leftover outfit meshes and the consumed skin (joined, but name may be gone).
-    keep = [arm, shell, head, hands_obj, *hair]
+    keep = [arm, shell, head, hands, *hair]
     delete_unwanted(keep)
+    for obj in list(bpy.data.objects):
+        if obj.name.startswith("Icosphere"):
+            bpy.data.objects.remove(obj, do_unlink=True)
 
     arm.data.pose_position = "POSE"
     if arm.animation_data:
@@ -1043,23 +982,20 @@ def build_look(key, spec):
     for action in list(bpy.data.actions):
         ground_action(arm, action, shell, indices)
     setup_nla(arm)
-
-    # Rest pose for the file.
-    arm.animation_data.action = None
-    bpy.context.scene.frame_set(0)
     for track in arm.animation_data.nla_tracks:
         track.mute = True
-    bpy.context.view_layer.update()
+    arm.animation_data.action = None
+    bpy.context.scene.frame_set(0)
 
-    stats = measure_world(shell, head, hair)
-    stats["sculpt"] = {k: round(v, 4) if isinstance(v, float) else v for k, v in measures.items()}
+    stats = measure_shell(shell)
     stats["look"] = key
-    log(f"measures {key} {json.dumps(stats)}")
+    stats["head_tris"] = sum(len(p.vertices) - 2 for p in head.data.polygons)
+    stats["shell_tris"] = sum(len(p.vertices) - 2 for p in shell.data.polygons)
+    stats["hand_tris"] = sum(len(p.vertices) - 2 for p in hands.data.polygons)
+    log(f"measures {json.dumps(stats)}")
 
-    # Unmute for export. Render pass isolates one action after reimport.
     for track in arm.animation_data.nla_tracks:
         track.mute = False
-
     os.makedirs(os.path.dirname(spec["glb"]), exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=spec["glb"],
@@ -1077,14 +1013,13 @@ def build_look(key, spec):
         export_cameras=False,
         export_copyright=COPYRIGHT,
     )
-    size = os.path.getsize(spec["glb"])
-    stats["bytes"] = size
-    log(f"exported {spec['glb']} {size} bytes")
+    stats["bytes"] = os.path.getsize(spec["glb"])
+    log(f"exported {spec['glb']} {stats['bytes']}")
     return stats
 
 
 # ---------------------------------------------------------------------------
-# Renders from the exported GLB
+# Renders
 # ---------------------------------------------------------------------------
 
 def look_at(obj, target):
@@ -1108,12 +1043,10 @@ def studio(scene):
         scene.eevee.taa_render_samples = 16
         scene.eevee.use_gtao = True
         scene.eevee.use_ssr = False
-    # Floor is render-only.
     bpy.ops.mesh.primitive_plane_add(size=6, location=(0, 0, 0))
     floor = bpy.context.active_object
     floor.name = "RenderFloor"
-    fmat = make_material("Floor", (0.42, 0.42, 0.44), 1.0, 0.0)
-    assign_mat(floor, fmat)
+    assign_mat(floor, make_material("Floor", (0.42, 0.42, 0.44), 1.0, 0.0))
     cam_data = bpy.data.cameras.new("Cam")
     cam_data.lens = 90
     cam_data.clip_start = 0.05
@@ -1131,11 +1064,10 @@ def studio(scene):
         obj = bpy.data.objects.new(name, ld)
         link(obj)
         obj.location = loc
-        return obj
 
-    area("Key", 280, (1.3, -2.2, 2.4))
-    area("Fill", 140, (-1.8, -1.6, 1.7), 2.6)
-    area("Rim", 90, (0.2, 2.2, 2.0), 1.6)
+    area("Key", 150, (1.3, -2.2, 2.4))
+    area("Fill", 60, (-1.8, -1.6, 1.7), 2.6)
+    area("Rim", 40, (0.2, 2.2, 2.0), 1.6)
     return cam
 
 
@@ -1147,21 +1079,16 @@ def render_glb(key, glb_path):
     cam = studio(scene)
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     actions = {a.name: a for a in bpy.data.actions}
-    log(f"imported actions {list(actions)} meshes {[o.name for o in bpy.data.objects if o.type=='MESH']}")
-    # Prefer the action names. Fall back to anything containing the word.
+
     def find_action(token):
-        for name, action in actions.items():
-            if name.lower().startswith(token):
-                return action
         for name, action in actions.items():
             if token in name.lower():
                 return action
-        raise RuntimeError(f"no {token} action in {list(actions)}")
+        raise RuntimeError(f"no {token} in {list(actions)}")
 
     idle, walk, sit = find_action("idle"), find_action("walk"), find_action("sit")
 
     def use_action(action, frame):
-        # Mute NLA so only this action plays.
         if arm.animation_data is None:
             arm.animation_data_create()
         for track in arm.animation_data.nla_tracks:
@@ -1170,9 +1097,7 @@ def render_glb(key, glb_path):
         scene.frame_set(int(frame))
         bpy.context.view_layer.update()
 
-    # A neutral idle frame: arms down, close to the rest hang. Frame 0 is fine;
-    # sample a few and pick the one with the hands lowest (hanging).
-    best_idle, best_z = 0, 999
+    best_idle, best_z = 0, 999.0
     for frame in (0, 20, 40, 60):
         if frame > idle.frame_range[1]:
             continue
@@ -1187,80 +1112,72 @@ def render_glb(key, glb_path):
         if zs and sum(zs) < best_z:
             best_z = sum(zs)
             best_idle = frame
-    log(f"idle frame {best_idle}")
-
-    # Mid-walk: frame near the middle with the feet furthest apart.
     w0, w1 = int(walk.frame_range[0]), int(walk.frame_range[1])
     mid = (w0 + w1) // 2
-    best_walk, best_sep = mid, -1
+    best_walk, best_sep = mid, -1.0
     for frame in range(max(w0, mid - 4), min(w1, mid + 5) + 1):
         use_action(walk, frame)
         deps = bpy.context.evaluated_depsgraph_get()
         aev = arm.evaluated_get(deps)
-        lf = aev.pose.bones["mixamorig:LeftFoot"].head
-        rf = aev.pose.bones["mixamorig:RightFoot"].head
-        sep = (lf - rf).length
+        sep = (aev.pose.bones["mixamorig:LeftFoot"].head - aev.pose.bones["mixamorig:RightFoot"].head).length
         if sep > best_sep:
             best_sep = sep
             best_walk = frame
-    s0, s1 = int(sit.frame_range[0]), int(sit.frame_range[1])
-    sit_frame = (s0 + s1) // 2
-    log(f"walk frame {best_walk} sit frame {sit_frame}")
+    sit_frame = (int(sit.frame_range[0]) + int(sit.frame_range[1])) // 2
+    log(f"idle {best_idle} walk {best_walk} sit {sit_frame}")
 
     target = Vector((0.0, 0.0, 0.84))
     dist = 5.15
 
-    def shoot(filename, action, frame, cam_offset):
+    def shoot(filename, action, frame, cam_offset, out_dir=PREVIEW):
         use_action(action, frame)
-        cam.location = target + cam_offset.normalized() * dist
+        cam.location = target + Vector(cam_offset).normalized() * dist
         look_at(cam, target)
-        path = os.path.join(PREVIEW, filename)
+        path = os.path.join(out_dir, filename)
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
         log(f"wrote {path}")
 
     prefix = f"holly-{key}-body"
-    shoot(f"{prefix}-front.png", idle, best_idle, Vector((0.0, -1.0, 0.02)))
-    shoot(f"{prefix}-three-quarter.png", idle, best_idle, Vector((0.72, -1.0, 0.04)))
-    shoot(f"{prefix}-back.png", idle, best_idle, Vector((0.0, 1.0, 0.02)))
-    shoot(f"{prefix}-walk.png", walk, best_walk, Vector((0.15, -1.0, 0.02)))
-    # Seated full body, turned enough that the lap and waist read the way the flower photo does.
-    shoot(f"{prefix}-sit.png", sit, sit_frame, Vector((0.55, -1.0, 0.08)))
-
-    # Side diagnostic, not part of the PR set. Used to judge bust projection.
-    side_path = f"/tmp/holly-{key}-body-side.png"
+    shoot(f"{prefix}-front.png", idle, best_idle, (0.0, -1.0, 0.02))
+    shoot(f"{prefix}-three-quarter.png", idle, best_idle, (0.72, -1.0, 0.04))
+    shoot(f"{prefix}-back.png", idle, best_idle, (0.0, 1.0, 0.02))
+    shoot(f"{prefix}-walk.png", walk, best_walk, (0.15, -1.0, 0.02))
+    shoot(f"{prefix}-sit.png", sit, sit_frame, (0.55, -1.0, 0.08))
+    shoot(f"holly-{key}-body-side.png", idle, best_idle, (1.0, -0.15, 0.02), "/tmp")
+    # Head only, for the face check. Not part of the PR set.
     use_action(idle, best_idle)
-    cam.location = target + Vector((1.0, -0.15, 0.02)).normalized() * dist
-    look_at(cam, target)
-    scene.render.filepath = side_path
+    cam.location = Vector((0.0, -0.95, 1.55))
+    look_at(cam, Vector((0.0, 0.0, 1.52)))
+    scene.render.filepath = f"/tmp/holly-{key}-face.png"
     bpy.ops.render.render(write_still=True)
-    log(f"wrote {side_path}")
+    # Low sit, to see the gusset stays closed.
+    use_action(sit, sit_frame)
+    cam.location = Vector((0.15, -1.7, 0.28))
+    look_at(cam, Vector((0.0, 0.0, 0.55)))
+    scene.render.filepath = f"/tmp/holly-{key}-sit-low.png"
+    bpy.ops.render.render(write_still=True)
     return {"idle_frame": best_idle, "walk_frame": best_walk, "sit_frame": sit_frame}
 
 
 def main():
     os.makedirs(PREVIEW, exist_ok=True)
-    # Never touch the source file.
     before = os.path.getmtime(HAILEY)
     all_stats = {}
     try:
         for key, spec in LOOKS.items():
             all_stats[key] = build_look(key, spec)
-        render_meta = {}
         for key, spec in LOOKS.items():
-            render_meta[key] = render_glb(key, spec["glb"])
-            all_stats[key]["render"] = render_meta[key]
-        with open(MEASURES_PATH, "w", encoding="utf-8") as f:
-            json.dump(all_stats, f, indent=2)
-        log(f"measures written {MEASURES_PATH}")
+            all_stats[key]["render"] = render_glb(key, spec["glb"])
+        with open(MEASURES_PATH, "w", encoding="utf-8") as handle:
+            json.dump(all_stats, handle, indent=2)
+        log("done")
     except Exception:
         traceback.print_exc()
         raise
     finally:
-        after = os.path.getmtime(HAILEY)
-        if after != before:
-            raise SystemExit("hailey.glb mtime changed; that file must not be edited")
-    log("done")
+        if os.path.getmtime(HAILEY) != before:
+            raise SystemExit("hailey.glb mtime changed")
 
 
 if __name__ == "__main__":
