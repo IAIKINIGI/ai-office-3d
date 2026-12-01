@@ -546,8 +546,8 @@ S.FLOORS.forEach((f, idx) => {
     };
     // Warm key in front of each desk. The range is widened a little to also
     // cover the aisle, replacing PR #12's separate aisle key.
-    bookLight(0xfff1e2, 14, 2.8, -4.5, 1.65, -1.85);
-    bookLight(0xfff1e2, 14, 2.8, 4.5, 1.65, -1.85);
+    bookLight(0xfff1e2, 14, 4.6, -5.4, 1.65, -1.7);
+    bookLight(0xfff1e2, 14, 4.6, 5.4, 1.65, -1.7);
     // One cooler fill from the room side so a turned face is not a silhouette
     // (replaces PR #12's three fills).
     bookLight(0xc5d0e8, 7, 6.0, 0, 1.6, 1.4);
@@ -570,6 +570,28 @@ S.FLOORS.forEach((f, idx) => {
     // reception desk
     S.box(4, 1.1, 1.2, S.deskMat, 0, 0.55, 3.5, g);
     S.box(3.5, 0.08, 0.9, S.E(0x00f0ff, 1.2), 0, 1.15, 3.5, g);
+    // Four desks behind the meeting table. The table, chairs, and screen stay.
+    const crew = f.people || [];
+    const spots = [-6.2, -2.1, 2.1, 6.2];
+    const neons = [0x7fe3ff, 0xfcee0a, 0xff5fa2, 0x39ff14];
+    crew.forEach((name, i) => {
+      if (i >= spots.length) return;
+      S.workstation(g, spots[i], -4.35, S.colors[i % S.colors.length], name, f, neons[i]);
+    });
+  } else if (f.id === 'hb') {
+    const ppl = f.people || [];
+    const named = (n) => ppl.find(p => {
+      const s = String(p);
+      return s === n || s.startsWith(n + ' ') || s.startsWith(n + '（') || s.startsWith(n + '・');
+    });
+    const sorted = ['Hailey', 'Holly', 'Hazel', 'Hailey2', 'Hannah'].map(named).filter(Boolean);
+    ppl.forEach(p => { if (!sorted.includes(p)) sorted.push(p); });
+    const xs = [-7.2, -3.6, 0, 3.6, 7.2];
+    const neons = [0x00f0ff, 0xff5fa2, 0xf0a0c0, 0xc9a227, 0x7dffc3];
+    sorted.forEach((name, i) => {
+      if (i >= xs.length) return;
+      S.workstation(g, xs[i], -1.45, S.colors[i % S.colors.length], name, f, neons[i]);
+    });
   } else if (f.id === 'exec') {
     const gold = 0xc8a84a;
     S.box(4.2, 0.15, 2, S.M(gold, { metalness: 0.55, roughness: 0.35 }), -4, 1.05, -1, g);

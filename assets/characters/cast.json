@@ -1,10 +1,11 @@
 {
   "note": "Fictional adults for the office cast. Fully clothed. Not likenesses of any real person.",
-  "female": ["mandy", "hailey", "holly", "hazel", "penny"],
-  "male": ["andrew", "routinizer", "crypto", "risk", "market"],
+  "female": ["mandy", "hailey", "holly", "hazel", "hailey2", "hannah", "penny"],
+  "male": ["andrew", "routinizer", "crypto", "risk", "market", "vtuber", "idea", "aicontent", "side"],
   "groups": {
-    "halfords": ["hailey", "holly", "hazel"],
-    "bookings": ["mandy", "penny"]
+    "halfords": ["hailey", "holly", "hazel", "hailey2", "hannah"],
+    "bookings": ["mandy", "penny"],
+    "hall": ["vtuber", "idea", "aicontent", "side"]
   },
   "femaleSilhouette": "Slim adult frame, narrow waist, fuller clothed chest. Head shape narrowed at the jaw and nose. Not a real person's likeness. No exposed skin beyond the face, neck, and hands.",
   "proofNow": ["andrew", "mandy", "penny", "hailey"],

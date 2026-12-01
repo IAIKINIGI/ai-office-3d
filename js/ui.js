@@ -42,7 +42,7 @@ export function initHud() {
 // ---- HUD / labels ----
 S.labelWrap = document.getElementById('labels');
 
-S.labels.forEach(l => { const d = document.createElement('div'); d.className = 'tag'; d.textContent = l.text; d.onclick = () => S.openPanel(l.floor); S.labelWrap.appendChild(d); l.el = d; });
+S.labels.forEach(l => { const d = document.createElement('div'); d.className = 'tag'; d.textContent = l.tag || l.text; d.onclick = () => S.openPanel(l.floor); S.labelWrap.appendChild(d); l.el = d; });
 
 S.floorTags = S.FLOORS.map(f => {
   const d = document.createElement('div'); d.className = `ftag h-${S.hOf(f)}`;
