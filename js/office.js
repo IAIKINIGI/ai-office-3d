@@ -563,36 +563,44 @@ S.FLOORS.forEach((f, idx) => {
   const c = S.colors[idx % S.colors.length];
   if (f.id === 'hall') {
     S.box(14, 0.15, 3, S.M(0x3a2a1a, { roughness: 0.4 }), 0, 1.05, 0, g);
-    for (let i = 0; i < 6; i++) for (const s of [-1, 1]) { const x = -5.5 + i * 2.2; S.box(0.9, 0.12, 0.9, S.chairMat, x, 0.55, s * 2.2, g); }
+    // Lighter than the floor slab so the twelve seats read on the plan.
+    const meetChair = S.M(0x8eafc8);
+    for (let i = 0; i < 6; i++) for (const s of [-1, 1]) { const x = -5.5 + i * 2.2; S.box(0.9, 0.12, 0.9, meetChair, x, 0.55, s * 2.2, g); }
     // 2.4 × 1.35 m world, 16:9. The old 6 × 2.2 local plane was almost square after the footprint scale.
     { const sc = S.footScale(); const my = 2.15; S.addScreenPanel(g, 0, my, -S.FD / 2 + 0.55, 'meet', 2.4, { bezel: 0.06, depth: 0.04 });
       S.glow(S.GLOW.cyan, 0, my, -S.FD / 2 + 0.7, 2.9 * sc.invX, 1.7, 0.35, g); }
     // reception desk
     S.box(4, 1.1, 1.2, S.deskMat, 0, 0.55, 3.5, g);
     S.box(3.5, 0.08, 0.9, S.E(0x00f0ff, 1.2), 0, 1.15, 3.5, g);
-    // Four desks on the open floor behind the meeting table. Local Z is
-    // scaled by TOWER_FD/FD (8/14) in the world. The back chairs end at
-    // z=-2.65. A desk centred at -5.85 puts the sitter's back about 1.0 m
-    // (world) clear of those chairs, and the desktop stops short of the
-    // rear wall. Centres are 5.6 apart so the 2.6 m desks have about 1.1 m
-    // of world gap between them.
+    // Four desks on the open floor between the back meeting chairs and the
+    // screen. Footprint scale is sx=8/22, sz=8/14, so local metres are not
+    // the floor metres. In floor metres the back chairs end at z=-1.51 and
+    // the screen plane is at z=-3.69 (the back wall is z=-4).
+    // A desk centred at local z=-5.34 sits at floor z=-3.05. The desktop
+    // (local depth 1.35) spans floor z [-3.44, -2.66], 0.24 m clear of the
+    // screen. The seated body reaches about floor z=-2.03, leaving a 0.52 m
+    // walk to the meeting chairs. Centres at local x = ±7.4 and ±2.5 land
+    // at floor x = ±2.69 and ±0.91: outer edges at |x|=3.16 (0.81 m inside
+    // the side wall) and 0.84 m aisles between desks.
     const crew = f.people || [];
-    const spots = [-8.4, -2.8, 2.8, 8.4];
+    const spots = [-7.4, -2.5, 2.5, 7.4];
     const neons = [0x7fe3ff, 0xfcee0a, 0xff5fa2, 0x39ff14];
     crew.forEach((name, i) => {
       if (i >= spots.length) return;
-      S.workstation(g, spots[i], -5.85, S.colors[i % S.colors.length], name, f, neons[i]);
+      S.workstation(g, spots[i], -5.34, S.colors[i % S.colors.length], name, f, neons[i]);
     });
     // Street camera does not draw the room-layer lights. Three short lights
-    // stay on the camera layer and die inside this storey.
+    // stay on the camera layer and die inside this storey. Two warm keys
+    // sit in the walkway in front of the desks; the cool one faces the
+    // sitters from the screen side.
     const hallLight = (color, intensity, dist, x, y, z) => {
       const L = new S.THREE.PointLight(color, intensity, dist, 2);
       L.position.set(x, y, z);
       g.add(L);
     };
-    hallLight(0xfff1e2, 22, 9, -4.5, 2.2, -4.8);
-    hallLight(0xfff1e2, 22, 9, 4.5, 2.2, -4.8);
-    hallLight(0xe7f2ff, 16, 11, 0, 2.5, 0.2);
+    hallLight(0xfff1e2, 22, 8, -5.0, 2.15, -4.05);
+    hallLight(0xfff1e2, 22, 8, 5.0, 2.15, -4.05);
+    hallLight(0xe7f2ff, 16, 8, 0, 2.35, -6.05);
   } else if (f.id === 'hb') {
     const ppl = f.people || [];
     const named = (n) => ppl.find(p => {
