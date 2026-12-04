@@ -189,11 +189,18 @@ export function addHbRichInterior(parent, floor) {
   neonSign(g, '3F  訂車部', 0, 3.15, -S.FD / 2 + 0.45, '#00f0ff', 4.6, 0.72);
   const hex = S.plaque('H', '#ff2a6d', 0.7, 0.7, g, 0, 3.55, -S.FD / 2 + 0.48);
 
-  // Desks stay where initFloors placed them: Hailey (-4.5, -1.2), Holly (4.5, -1.2).
-  nameplate(g, -4.5, 1.16, -1.2 + 0.72, 'Hailey', 'PACE / 1Link MOT', '#00f0ff');
-  nameplate(g, 4.5, 1.16, -1.2 + 0.72, 'Holly', 'Halfords 候補', '#ff5fa2');
-  keyboard(g, -4.5, 1.08, -1.2 + 0.2);
-  keyboard(g, 4.5, 1.08, -1.2 + 0.2);
+  // Five booking desks: Hailey, Holly, Hazel, Hailey2, Hannah. z = -1.45.
+  const plates = [
+    [-7.2, 'Hailey', 'PACE / 1Link MOT', '#00f0ff'],
+    [-3.6, 'Holly', 'Halfords', '#ff5fa2'],
+    [0, 'Hazel', 'Halfords Bookings', '#f0a0c0'],
+    [3.6, 'Hailey2', 'PACE / 1Link', '#c9a227'],
+    [7.2, 'Hannah', 'PACE / 1Link', '#7dffc3'],
+  ];
+  plates.forEach(([x, name, role, ink]) => {
+    nameplate(g, x, 1.16, -1.45 + 0.72, name, role, ink);
+    keyboard(g, x, 1.08, -1.45 + 0.2);
+  });
 
   // Left wall: racks + shelf. Lift landing is further forward at x=-8.15, z≈8.4.
   serverRack(g, -9.6, -3.4, Math.PI / 2);

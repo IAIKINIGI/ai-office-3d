@@ -90,10 +90,18 @@ if (!S.TEX) throw new Error('textures.js missing');
 S.WEATHER = S.D.weather, S.FLOORS = S.D.floors, S.USAGE = S.D.usage || null, S.TODAY = S.D.today || null;
 
 // Identity only. Status, counts, and tasks stay in hourly data.js.
-// sync_from_page.py is outside this repo and replaces data.js wholesale; this puts Hazel back
-// if a refresh omits her. Ivy is the previous name of this same agent, not a second person.
+// sync_from_page.py replaces data.js wholesale. These names are put back
+// when a refresh omits them. Ivy is Hazel's previous name, not a second person.
+// Hailey2 and Hannah are Halfords PACE / 1Link bookings. The four hall names
+// work on 1F; the meeting table stays the room's purpose.
 S.FLOOR_ROSTER = [
   { floorId: 'hb', name: 'Hazel', aliases: ['Ivy'], id: '15bb0dad-856c-4aa7-9b7e-5c6278854e45', title: 'Halfords Bookings' },
+  { floorId: 'hb', name: 'Hailey2', aliases: [], id: 'hailey2', title: 'Halfords PACE / 1Link' },
+  { floorId: 'hb', name: 'Hannah', aliases: [], id: 'hannah', title: 'Halfords PACE / 1Link' },
+  { floorId: 'hall', name: 'VTuber 工作室', aliases: [], id: 'vtuber', title: 'VTuber' },
+  { floorId: 'hall', name: '片 Idea 工房', aliases: [], id: 'idea', title: '片 Idea' },
+  { floorId: 'hall', name: 'AI 內容工作室', aliases: [], id: 'aicontent', title: 'AI 內容' },
+  { floorId: 'hall', name: '副業拍檔', aliases: [], id: 'side', title: '副業拍檔' },
 ];
 
 S.applyFloorRoster(S.FLOORS);
