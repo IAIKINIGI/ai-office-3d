@@ -2219,7 +2219,6 @@ S.attachProof = function attachProof(id, url) {
     gltf.animations.forEach(clip => {
       clips[alias[clip.name] || clip.name] = mixer.clipAction(clip);
     });
-    if (id === 'holly') S.dressHolly(model);
     S.proofHumans.push({ id, agent, model, mixer, clips, current: '' });
     console.info('[proof]', id, Object.keys(clips));
   }, undefined, err => console.error('[proof]', id, err));
@@ -2900,9 +2899,9 @@ S.attachProof('mandy', 'assets/characters/mandy.glb');
 
 S.attachProof('hailey', 'assets/characters/hailey.glb');
 
-// Holly's own skeleton instance of the same licensed body. The query keeps
-// the loader from handing her Hailey's scene. dressHolly runs on her copy only.
-S.attachProof('holly', 'assets/characters/hailey.glb?holly=1');
+// Rigged flower mesh on Hailey's skeleton, with Idle / Walk / Sit in the file.
+// dressHolly recolours Hailey's body, so it is not applied here.
+S.attachProof('holly', 'assets/characters/holly-flower-v3-rigged.glb');
 
 
 // Penny: Lucy rig, used as-is (do not re-export; that breaks the skin).
