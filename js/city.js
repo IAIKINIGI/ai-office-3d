@@ -969,19 +969,80 @@ S.dropStrayDeskParts = function dropStrayDeskParts(root) {
 }
 
 
+// Walkable slab top is y=0.38. The cyber desk is fitted in metres, then
+// counter-scaled like the people so the tower's 8/22, 1, 8/14 scale does not
+// squash it. The curved screen is its own mesh and is sized as a ~32" ultrawide.
+S.CYBER_FLOOR_Y = 0.38;
+S.CYBER_DESK_TOP = 0.75;
+S.CYBER_SCREEN = { w: 0.76, h: 0.33, lift: 0.12 };
+
 S.loadCyberDesk = function loadCyberDesk() {
   S.gltfLoader.load('assets/props/cyberpunk-desk/cyberpunk-desk.glb', (gltf) => {
     const src = gltf.scene;
     S.dropStrayDeskParts(src);
-    const box = new S.THREE.Box3().setFromObject(src);
-    const height = box.max.y - box.min.y || 1;
-    src.scale.setScalar(1.42 / height);
-    const grounded = new S.THREE.Box3().setFromObject(src);
-    src.position.y -= grounded.min.y;
+    src.updateMatrixWorld(true);
+    const deskHost = new S.THREE.Group();
+    const screenHost = new S.THREE.Group();
+    src.traverse(o => {
+      if (!o.isMesh || !o.visible) return;
+      const mesh = new S.THREE.Mesh(o.geometry, o.material);
+      mesh.name = o.name || '';
+      mesh.applyMatrix4(o.matrixWorld);
+      mesh.castShadow = mesh.receiveShadow = true;
+      const b = new S.THREE.Box3().setFromObject(mesh);
+      const size = b.getSize(new S.THREE.Vector3());
+      // Frame and glass: tall, shallow, wide, and standing above the desktop.
+      const screen = size.y > 0.35 && size.z < 0.45 && size.x > 1.2 && b.min.y > 0.9;
+      mesh.userData.cyberPart = screen ? 'screen' : 'desk';
+      (screen ? screenHost : deskHost).add(mesh);
+    });
+    const floorY = S.CYBER_FLOOR_Y;
+    const top = S.CYBER_DESK_TOP;
+    const spec = S.CYBER_SCREEN;
+    const db = new S.THREE.Box3().setFromObject(deskHost);
+    const dSize = db.getSize(new S.THREE.Vector3());
+    const sy = top / Math.max(dSize.y, 1e-4);
+    // 3F centres are 1.31 m apart in the world. Keep a gap between tops.
+    const sx = Math.min(sy, 1.20 / Math.max(dSize.x, 1e-4));
+    const sz = sy;
+    deskHost.scale.set(sx, sy, sz);
+    deskHost.position.set(
+      -((db.min.x + db.max.x) / 2) * sx,
+      floorY - db.min.y * sy,
+      -((db.min.z + db.max.z) / 2) * sz
+    );
+    const sb = new S.THREE.Box3().setFromObject(screenHost);
+    const sSize = sb.getSize(new S.THREE.Vector3());
+    const scy = spec.h / Math.max(sSize.y, 1e-4);
+    screenHost.scale.set(spec.w / Math.max(sSize.x, 1e-4), scy, scy);
+    const sb2 = new S.THREE.Box3().setFromObject(screenHost);
+    const deskNow = new S.THREE.Box3().setFromObject(deskHost);
+    const sCenter = sb2.getCenter(new S.THREE.Vector3());
+    const dCenter = deskNow.getCenter(new S.THREE.Vector3());
+    const screenDepth = sb2.max.z - sb2.min.z;
+    screenHost.position.set(
+      dCenter.x - sCenter.x,
+      (floorY + top + spec.lift) - sb2.min.y,
+      (deskNow.min.z + 0.06 + screenDepth / 2) - sCenter.z
+    );
+    const fitted = new S.THREE.Box3().setFromObject(deskHost);
+    const fittedScreen = new S.THREE.Box3().setFromObject(screenHost);
+    const dim = (b) => {
+      const s = b.getSize(new S.THREE.Vector3());
+      return { w: +s.x.toFixed(3), h: +s.y.toFixed(3), d: +s.z.toFixed(3), y0: +b.min.y.toFixed(3), y1: +b.max.y.toFixed(3) };
+    };
+    window.__cyberDeskSpec = { desk: dim(fitted), screen: dim(fittedScreen), aboveFloor: +((fitted.max.y - floorY).toFixed(3)) };
+    const sc = S.footScale();
+    const proto = new S.THREE.Group();
+    proto.name = 'cyberDesk';
+    proto.userData.cyberDesk = true;
+    proto.scale.set(sc.invX, 1, sc.invZ);
+    proto.add(deskHost);
+    proto.add(screenHost);
     const slots = window.__procDesks || [];
     slots.forEach(slot => {
       slot.bits.visible = false;
-      const desk = src.clone(true);
+      const desk = proto.clone(true);
       desk.position.set(slot.x, 0, slot.z - 0.15);
       desk.rotation.y = 0;
       slot.parent.add(desk);
@@ -989,11 +1050,11 @@ S.loadCyberDesk = function loadCyberDesk() {
     const cupHost = slots[2] || slots[0];
     window.__deskCup = cupHost;
     window.__deskReady = true;
-    console.info('[desk]', slots.length, 'height', height.toFixed(2));
+    console.info('[desk]', slots.length, JSON.stringify(window.__cyberDeskSpec));
     if (window.__propCup && cupHost) {
       const cup = window.__propCup;
       cupHost.parent.add(cup);
-      cup.position.set(cupHost.x + 0.55, 1.05, cupHost.z + 0.15);
+      cup.position.set(cupHost.x + 0.55, floorY + top + 0.01, cupHost.z + 0.15);
     }
   }, undefined, (err) => console.error('desk', err));
 }
@@ -1049,7 +1110,7 @@ S.loadStreetProps = function loadStreetProps() {
       window.__propCup = cup;
       if (window.__deskCup) {
         window.__deskCup.parent.add(cup);
-        cup.position.set(window.__deskCup.x + 0.55, 1.05, window.__deskCup.z + 0.15);
+        cup.position.set(window.__deskCup.x + 0.55, (S.CYBER_FLOOR_Y || 0.38) + (S.CYBER_DESK_TOP || 0.75) + 0.01, window.__deskCup.z + 0.15);
       } else S.scene.add(cup);
     }
     window.__streetProps = { hud, cup, holo, arcade, decal, locker };
