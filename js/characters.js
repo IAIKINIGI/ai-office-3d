@@ -2225,71 +2225,6 @@ S.attachProof = function attachProof(id, url) {
 }
 
 
-// Holly's flower mesh is unrigged: no skin, no clips. Feet sit on the
-// origin and the face points +Z, with life height already in the node
-// scale. She still follows the office rig. Materials stay as authored.
-S.attachStaticProof = function attachStaticProof(id, url) {
-  const agent = S.castById[id];
-  if (!agent) return;
-  S.gltfLoader.load(url, (gltf) => {
-    const model = gltf.scene;
-    model.traverse(o => {
-      if (!o.isMesh) return;
-      o.castShadow = false;
-      o.frustumCulled = false;
-      o.layers.enable(S.LAYER_ROOM);
-      if (agent.floorId === 'hb' && S.LAYER_HB != null) o.layers.enable(S.LAYER_HB);
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      mats.forEach(m => {
-        if (m && m.map) m.map.colorSpace = S.THREE.SRGBColorSpace;
-      });
-    });
-    agent.rig.traverse(o => { if (o.isMesh) o.visible = false; });
-    model.updateMatrixWorld(true, true);
-    const box = new S.THREE.Box3().setFromObject(model);
-    const sole = box.min.y;
-    const height = box.max.y - box.min.y;
-    S.proofHumans.push({
-      id, agent, model, mixer: null, clips: {}, current: 'static',
-      static: true, sole, height, breath: 0.4 + Math.random() * 1.2,
-    });
-    console.info('[proof]', id, 'static', { h: +height.toFixed(3), sole: +sole.toFixed(4) });
-  }, undefined, err => console.error('[proof]', id, err));
-}
-
-
-S.syncStaticProof = function syncStaticProof(entry, dt) {
-  const rig = entry.agent.rig;
-  const inCabin = rig.parent === S.lift.cabin;
-  const outside = rig.parent === S.scene;
-  const surface = outside ? 0.02 : (inCabin ? S.MANDY_CABIN_FLOOR : S.MANDY_FLOOR);
-  // Baked feet are at local y = 0. Use the slab or cabin top directly.
-  const sole = Number.isFinite(entry.sole) ? entry.sole : 0;
-  const y = surface - sole;
-  entry.breath = (entry.breath || 0) + Math.min(dt || 0, 0.05);
-  const t = entry.breath;
-  // Two slow sines: the second harmonic shortens the rise so the breath
-  // eases instead of pumping. Scale grows from the feet, so the soles stay put.
-  const breath = Math.sin(t * 1.35) * 0.72 + Math.sin(t * 2.7 + 0.4) * 0.28;
-  const sway = Math.sin(t * 0.52) * 0.75 + Math.sin(t * 0.23) * 0.25;
-  const s = rig.scale || { x: 1, y: 1, z: 1 };
-  entry.model.scale.set(
-    s.x * (1 + breath * 0.003),
-    s.y * (1 + breath * 0.006),
-    s.z * (1 + breath * 0.003),
-  );
-  entry.model.rotation.set(
-    Math.sin(t * 0.8) * 0.006,
-    rig.rotation.y + sway * 0.012,
-    Math.sin(t * 0.63 + 1.2) * 0.004,
-  );
-  entry.model.position.set(rig.position.x, y, rig.position.z);
-  if (entry.id === 'holly') {
-    window.__hollyFoot = { y: +y.toFixed(4), sole: +sole.toFixed(4), cabin: inCabin, clip: 'static' };
-  }
-}
-
-
 S.mandySoleY = function mandySoleY(model) {
   // Same skinning path as __meshBounds, which matches the picture.
   // Toe bones sit above the heel once the foot flexes, so the mesh is the contact.
@@ -2352,10 +2287,6 @@ S.syncProof = function syncProof(dt) {
   S.proofHumans.forEach(entry => {
     const rig = entry.agent.rig;
     if (entry.model.parent !== rig.parent) rig.parent.add(entry.model);
-    if (entry.static) {
-      S.syncStaticProof(entry, dt);
-      return;
-    }
     // Proof models are siblings of the rig under the scaled tower; copy the
     // rig's inverse XZ scale so Hailey and the others stay life-size.
     if (rig.scale) entry.model.scale.copy(rig.scale);
@@ -2370,8 +2301,8 @@ S.syncProof = function syncProof(dt) {
     const pose = entry.agent.pose;
     const inCabin = rig.parent === S.lift.cabin;
     const outside = rig.parent === S.scene;
-    if ((entry.id === 'mandy' || entry.id === 'hailey') && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
-    if (entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'penny') {
+    if ((entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly') && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
+    if (entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly' || entry.id === 'penny') {
       let sole = entry.id === 'penny' ? S.pennySoleY(entry.model) : S.mandySoleY(entry.model);
       // A bad skin sample (seen once inside the lift) would throw her a metre up.
       const soleBad = entry.id === 'penny'
@@ -2389,6 +2320,7 @@ S.syncProof = function syncProof(dt) {
       if (entry.id === 'mandy') window.__mandyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin };
       else if (entry.id === 'penny') window.__pennyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
       else if (entry.id === 'hailey') window.__haileyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
+      else if (entry.id === 'holly') window.__hollyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
     } else if (entry.id === 'andrew' && (pose === 'sit' || pose === 'play') && !inCabin) {
       // Lounge seats were raised to Mandy's seated pelvis. His own desk stays at y = 0.
       y = S.ANDREW_LOUNGE_Y;
@@ -2967,9 +2899,9 @@ S.attachProof('mandy', 'assets/characters/mandy.glb');
 
 S.attachProof('hailey', 'assets/characters/hailey.glb');
 
-// Unrigged flower mesh. No mixer, no office recolor, no skinned sole sample.
-// syncStaticProof plants the baked feet with the same floor and cabin offset.
-S.attachStaticProof('holly', 'assets/characters/holly-flower-v3.glb');
+// Rigged flower mesh on Hailey's skeleton, with Idle / Walk / Sit in the file.
+// dressHolly recolours Hailey's body, so it is not applied here.
+S.attachProof('holly', 'assets/characters/holly-flower-v3-rigged.glb');
 
 
 // Penny: Lucy rig, used as-is (do not re-export; that breaks the skin).
