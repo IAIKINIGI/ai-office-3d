@@ -1,12 +1,39 @@
 import { S } from './scope.js';
 
 
+// Longer keys first so Hailey2 is not swallowed by Hailey.
+S.WHO = [
+  ['Hailey2', 'hailey2'],
+  ['Hannah', 'hannah'],
+  ['Andrew', 'andrew'],
+  ['Mandy', 'mandy'],
+  ['Penny', 'penny'],
+  ['Hailey', 'hailey'],
+  ['Holly', 'holly'],
+  ['Hazel', 'hazel'],
+  ['Routinizer', 'routinizer'],
+  ['Crypto', 'crypto'],
+  ['風控官', 'risk'],
+  ['大市監察', 'market'],
+  ['VTuber', 'vtuber'],
+  ['片 Idea', 'idea'],
+  ['AI 內容', 'aicontent'],
+  ['副業', 'side'],
+];
+
+S.NAME_TAG = {
+  'Hailey2': 'Hailey2',
+  'Hannah': 'Hannah',
+  'VTuber 工作室': 'VTuber',
+  '片 Idea 工房': '片Idea',
+  'AI 內容工作室': 'AI內容',
+  '副業拍檔': '副業',
+};
+
 S.whoId = function whoId(name) {
   const raw = String(name || '');
-  const known = ['Andrew', 'Mandy', 'Penny', 'Hailey', 'Holly', 'Hazel', 'Routinizer', 'Crypto', '風控官', '大市監察'];
-  const hit = known.find(k => raw.includes(k));
-  const map = { Andrew: 'andrew', Mandy: 'mandy', Penny: 'penny', Hailey: 'hailey', Holly: 'holly', Hazel: 'hazel', Routinizer: 'routinizer', Crypto: 'crypto', '風控官': 'risk', '大市監察': 'market' };
-  return hit ? map[hit] : '';
+  const hit = S.WHO.find(([k]) => raw.includes(k));
+  return hit ? hit[1] : '';
 }
 
 
@@ -385,7 +412,7 @@ S.person = function person(parent, x, z, color, name, floor, rotY = 0) {
   parent.add(rig);
   const { torso, head } = rig.userData;
   [torso, head].forEach(m => { m.userData.floor = floor; S.pickables.push(m); });
-  if (name) S.labels.push({ obj: rig.userData.labelAt, text: name, floor });
+  if (name) S.labels.push({ obj: rig.userData.labelAt, text: name, tag: S.NAME_TAG[name] || name, floor });
   S.registerAgent(id, floor, parent, rig, x, z, rotY);
 }
 
@@ -2045,6 +2072,126 @@ S.playProof = function playProof(entry, name) {
 }
 
 
+// Opaque office recolor of the japan-young-woman body. Hailey's materials
+// are not shared: every material is cloned first. Sheer jacket panels become
+// an ivory blouse. Armour shifts from her grey/orange hacker jacket to a
+// plum coat, and the black latex reads as navy trousers. The mesh is still
+// that jacket, not a newly modeled coat. Neck bones are not moved.
+S.dressHolly = function dressHolly(model) {
+  const paint = {
+    GreyArmour: 0x3a2e4a, Armour: 0x4c3e5e, Orange: 0xcbb98a, Latex: 0x243044,
+    Rubber: 0x3a2e28, NeonRed: 0x6fd0c8, Hex: 0x1a1622, Leather: 0x5a4638,
+    Metal: 0x8a8478, DarkInset: 0x16141c, Cuff: 0x2c2634,
+  };
+  const blouse = 0xe7e2d6;
+  model.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    const next = list.map(m => {
+      if (!m) return m;
+      const c = m.clone();
+      const name = m.name || '';
+      if (/sheer|cup/i.test(name)) {
+        c.color.setHex(blouse);
+        c.transparent = false;
+        c.opacity = 1;
+        c.alphaTest = 0;
+        c.depthWrite = true;
+        c.roughness = 0.62;
+        c.metalness = 0.02;
+        c.alphaMap = null;
+        c.map = null;
+        c.emissiveMap = null;
+      } else if (paint[name] != null) {
+        c.color.setHex(paint[name]);
+        c.map = null;
+        c.emissiveMap = null;
+        c.transparent = false;
+        c.opacity = 1;
+        c.depthWrite = true;
+        c.roughness = name === 'Rubber' ? 0.72 : 0.55;
+        c.metalness = name === 'Metal' ? 0.32 : 0.06;
+      }
+      c.needsUpdate = true;
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? next : next[0];
+  });
+  // The jacket hem ends near y=1.01 and the trousers near y=0.94, so a band of
+  // skin shows. A shell of those skin vertices, pushed out a centimetre and
+  // sharing the body's skeleton, stays tucked through Idle, Walk and Sit.
+  // The old spine box did not follow this bind space.
+  const shells = [];
+  model.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    if (!/skin|body/i.test(o.name || '')) return;
+    const shell = S.hollyWaistShell(o, 0.84, 1.16, 0.016);
+    if (shell) shells.push(shell);
+  });
+  shells.forEach(shell => {
+    shell.layers.enable(S.LAYER_ROOM);
+    if (S.LAYER_HB != null) shell.layers.enable(S.LAYER_HB);
+  });
+};
+
+
+S.hollyWaistShell = function hollyWaistShell(mesh, y0, y1, push) {
+  const g = mesh.geometry;
+  const pos = g.attributes.position;
+  const nrm = g.attributes.normal;
+  const si = g.attributes.skinIndex;
+  const sw = g.attributes.skinWeight;
+  const idx = g.index;
+  if (!pos || !nrm || !si || !sw || !idx) return null;
+  const map = new Map();
+  const order = [];
+  const tris = [];
+  const use = (i) => {
+    let k = map.get(i);
+    if (k == null) {
+      k = order.length;
+      map.set(i, k);
+      order.push(i);
+    }
+    return k;
+  };
+  for (let t = 0; t < idx.count; t += 3) {
+    const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2);
+    const mid = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+    if (mid < y0 || mid > y1) continue;
+    tris.push(use(a), use(b), use(c));
+  }
+  if (!tris.length) return null;
+  const p = new Float32Array(order.length * 3);
+  const nn = new Float32Array(order.length * 3);
+  const sI = new Uint16Array(order.length * 4);
+  const sW = new Float32Array(order.length * 4);
+  order.forEach((i, k) => {
+    const nx = nrm.getX(i), ny = nrm.getY(i), nz = nrm.getZ(i);
+    p[k * 3] = pos.getX(i) + nx * push;
+    p[k * 3 + 1] = pos.getY(i) + ny * push;
+    p[k * 3 + 2] = pos.getZ(i) + nz * push;
+    nn[k * 3] = nx; nn[k * 3 + 1] = ny; nn[k * 3 + 2] = nz;
+    sI[k * 4] = si.getX(i); sI[k * 4 + 1] = si.getY(i); sI[k * 4 + 2] = si.getZ(i); sI[k * 4 + 3] = si.getW(i);
+    sW[k * 4] = sw.getX(i); sW[k * 4 + 1] = sw.getY(i); sW[k * 4 + 2] = sw.getZ(i); sW[k * 4 + 3] = sw.getW(i);
+  });
+  const geo = new S.THREE.BufferGeometry();
+  geo.setAttribute('position', new S.THREE.BufferAttribute(p, 3));
+  geo.setAttribute('normal', new S.THREE.BufferAttribute(nn, 3));
+  geo.setAttribute('skinIndex', new S.THREE.Uint16BufferAttribute(sI, 4));
+  geo.setAttribute('skinWeight', new S.THREE.BufferAttribute(sW, 4));
+  geo.setIndex(tris);
+  const mat = new S.THREE.MeshStandardMaterial({ color: 0x243044, roughness: 0.62, metalness: 0.04 });
+  const shell = new S.THREE.SkinnedMesh(geo, mat);
+  shell.name = 'holly-tuck';
+  shell.frustumCulled = false;
+  shell.castShadow = shell.receiveShadow = false;
+  mesh.parent.add(shell);
+  shell.bind(mesh.skeleton, mesh.bindMatrix);
+  return shell;
+};
+
+
 S.attachProof = function attachProof(id, url) {
   const agent = S.castById[id];
   if (!agent) return;
@@ -2072,6 +2219,7 @@ S.attachProof = function attachProof(id, url) {
     gltf.animations.forEach(clip => {
       clips[alias[clip.name] || clip.name] = mixer.clipAction(clip);
     });
+    if (id === 'holly') S.dressHolly(model);
     S.proofHumans.push({ id, agent, model, mixer, clips, current: '' });
     console.info('[proof]', id, Object.keys(clips));
   }, undefined, err => console.error('[proof]', id, err));
@@ -2154,8 +2302,8 @@ S.syncProof = function syncProof(dt) {
     const pose = entry.agent.pose;
     const inCabin = rig.parent === S.lift.cabin;
     const outside = rig.parent === S.scene;
-    if ((entry.id === 'mandy' || entry.id === 'hailey') && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
-    if (entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'penny') {
+    if ((entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly') && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
+    if (entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly' || entry.id === 'penny') {
       let sole = entry.id === 'penny' ? S.pennySoleY(entry.model) : S.mandySoleY(entry.model);
       // A bad skin sample (seen once inside the lift) would throw her a metre up.
       const soleBad = entry.id === 'penny'
@@ -2173,6 +2321,7 @@ S.syncProof = function syncProof(dt) {
       if (entry.id === 'mandy') window.__mandyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin };
       else if (entry.id === 'penny') window.__pennyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
       else if (entry.id === 'hailey') window.__haileyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
+      else if (entry.id === 'holly') window.__hollyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
     } else if (entry.id === 'andrew' && (pose === 'sit' || pose === 'play') && !inCabin) {
       // Lounge seats were raised to Mandy's seated pelvis. His own desk stays at y = 0.
       y = S.ANDREW_LOUNGE_Y;
@@ -2550,11 +2699,17 @@ S.LOOKS = {
   hailey:     { suit: 0x1a4a5c, shirt: 0xd5e4ea, trim: 0x3ec8e0, hair: 0x4a3020, skin: 0xc98868, hairKind: 'pony', jacket: 'blazer', shoulder: 0.98, head: [0.96, 1.04, 0.95], cyber: 'ring', trousers: 0x12161c },
   holly:      { suit: 0x24344e, shirt: 0xd8dde6, trim: 0xb7c6dc, hair: 0x121216, skin: 0xd8b098, hairKind: 'pixie', jacket: 'blazer', shoulder: 0.92, head: [0.9, 1.0, 0.94], cyber: 'ring', trousers: 0x10141a },
   hazel:      { suit: 0x5a3850, shirt: 0xf0dce4, trim: 0xf0a0c0, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', trousers: 0x1a1218 },
+  hailey2:    { suit: 0x6a3048, shirt: 0xf6efe6, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', trousers: 0x241820 },
+  hannah:     { suit: 0x1e4a44, shirt: 0xe7f2ee, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', trousers: 0x14201c },
   penny:      { suit: 0x16365e, shirt: 0xd5e2f2, trim: 0x4bb3f2, hair: 0x10141c, skin: 0xd0a080, hairKind: 'bun', jacket: 'coat', shoulder: 1.0, head: [0.97, 1.06, 0.95], cyber: 'visor', trousers: 0x101820 },
   routinizer: { suit: 0x1c4034, shirt: 0xd7e6dc, trim: 0x39ff14, hair: 0x101410, skin: 0xc09070, hairKind: 'undercut', jacket: 'utility', shoulder: 1.08, head: [1.02, 1.04, 0.98], cyber: 'ring', tie: 0x102018, trousers: 0x101614 },
   crypto:     { suit: 0x143028, shirt: 0xd4e6d4, trim: 0x39ff14, hair: 0x14301c, skin: 0xc8a080, hairKind: 'spike', jacket: 'utility', shoulder: 0.98, head: [0.95, 1.03, 0.96], cyber: 'cheek', trousers: 0x101814 },
   risk:       { suit: 0x4a321c, shirt: 0xf0e6d4, trim: 0xffb347, hair: 0x1c1610, skin: 0xc49878, hairKind: 'slick', jacket: 'blazer', shoulder: 1.02, head: [1.0, 1.08, 0.94], cyber: 'monocle', trousers: 0x16120e },
   market:     { suit: 0x163848, shirt: 0xd5e6ee, trim: 0x7fe3ff, hair: 0x1a1e28, skin: 0xd0a888, hairKind: 'side', jacket: 'coat', shoulder: 1.0, head: [0.98, 1.05, 0.97], cyber: 'temple', trousers: 0x10161c },
+  vtuber:     { suit: 0x3a1848, shirt: 0xf3e6f6, trim: 0xff5fa2, hair: 0x120c18, skin: 0xc49878, hairKind: 'spike', jacket: 'utility', shoulder: 1.04, head: [1.0, 1.06, 0.96], cyber: 'cheek', trousers: 0x1a101c },
+  idea:       { suit: 0x4a3820, shirt: 0xf4ecdf, trim: 0xf0c36a, hair: 0x24180e, skin: 0xd0a880, hairKind: 'side', jacket: 'blazer', shoulder: 1.0, head: [0.98, 1.07, 0.95], cyber: 'monocle', tie: 0x6a4030, trousers: 0x1c1610 },
+  aicontent:  { suit: 0x1a3048, shirt: 0xe4eef6, trim: 0x7fe3ff, hair: 0x10141c, skin: 0xc8a078, hairKind: 'undercut', jacket: 'coat', shoulder: 1.06, head: [1.02, 1.05, 0.97], cyber: 'temple', trousers: 0x101820 },
+  side:       { suit: 0x2a3a28, shirt: 0xe6efe4, trim: 0x9dff6a, hair: 0x16140e, skin: 0xb88860, hairKind: 'slick', jacket: 'utility', shoulder: 1.08, head: [1.04, 1.06, 0.98], cyber: 'pin', trousers: 0x141810 },
 };
 }
 
@@ -2563,7 +2718,7 @@ export function initLife() {
 
 // Ambient office life. One shared routine at a time so partners actually meet.
 // The lift moves only when someone is visiting another floor, then brings them home.
-S.LANES = { andrew: 2.12, mandy: 2.52, hailey: 2.18, holly: 2.55, hazel: 2.16, penny: 2.36, routinizer: 2.42, crypto: 2.14, risk: 2.5, market: 2.62 };
+S.LANES = { andrew: 2.12, mandy: 2.52, hailey: 2.18, holly: 2.55, hazel: 2.16, hailey2: 2.28, hannah: 2.34, penny: 2.36, routinizer: 2.42, crypto: 2.14, risk: 2.5, market: 2.62, vtuber: 2.22, idea: 2.4, aicontent: 2.48, side: 2.58 };
 
 S.BEATS = [
   { kind: 'errand', who: 'penny', with: 'hailey', spot: 'north', hold: 8, pose: 'look' },
@@ -2582,6 +2737,10 @@ S.BEATS = [
   { kind: 'errand', who: 'holly', with: 'hazel', spot: 'east', hold: 6, pose: 'look' },
   { kind: 'chat', a: 'holly', b: 'hazel', hold: 7 },
   { kind: 'visit', guest: 'andrew', host: 'crypto', mode: 'consult', hold: 8 },
+  { kind: 'chat', a: 'hailey2', b: 'hannah', hold: 7 },
+  { kind: 'chat', a: 'vtuber', b: 'idea', hold: 7 },
+  { kind: 'rest', a: 'aicontent', b: 'side', hold: 8 },
+  { kind: 'errand', who: 'hannah', with: 'hailey2', spot: 'east', hold: 6, pose: 'look' },
 ];
 
 S.director = { paused: false, index: 0, phase: 'gap', gap: 2.4, beat: null, hold: 0, t: 0, liftLock: 0, spots: null };
@@ -2703,8 +2862,8 @@ S.proofHumans = [];
 // Andrew and the other staff are men. Andrew, Mandy, Penny, and Hailey are skinned.
 // Penny is the Lucy rig. Her clips are retargeted from the Quaternius CC0 set.
 S.CAST_DESIGN = {
-  female: ['mandy', 'hailey', 'holly', 'hazel', 'penny'],
-  male: ['andrew', 'routinizer', 'crypto', 'risk', 'market'],
+  female: ['mandy', 'hailey', 'holly', 'hazel', 'hailey2', 'hannah', 'penny'],
+  male: ['andrew', 'routinizer', 'crypto', 'risk', 'market', 'vtuber', 'idea', 'aicontent', 'side'],
 };
 
 // The office slab is 0.38 m thick, centered at local y 0.19, so the walkable top is 0.38.
@@ -2740,6 +2899,10 @@ S.attachProof('andrew', 'assets/characters/andrew.glb');
 S.attachProof('mandy', 'assets/characters/mandy.glb');
 
 S.attachProof('hailey', 'assets/characters/hailey.glb');
+
+// Holly's own skeleton instance of the same licensed body. The query keeps
+// the loader from handing her Hailey's scene. dressHolly runs on her copy only.
+S.attachProof('holly', 'assets/characters/hailey.glb?holly=1');
 
 
 // Penny: Lucy rig, used as-is (do not re-export; that breaks the skin).
