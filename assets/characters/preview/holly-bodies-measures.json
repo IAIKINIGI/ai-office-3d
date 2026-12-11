@@ -1,0 +1,26 @@
+{
+  "units": "meters",
+  "axes": "Rest pose, Blender Z-up, -Y forward. bust_front_projection_m is how far the bust front sits ahead of the underbust front.",
+  "pass": "failed",
+  "flower": {
+    "bust_front_y": -0.236,
+    "underbust_front_y": -0.105,
+    "bust_front_projection_m": 0.131,
+    "waist_width_m": 0.201,
+    "hip_width_m": 0.439,
+    "thigh_width_m": 0.171,
+    "shoulder_width_m": 0.381,
+    "unitard_boundary_edges": 0
+  },
+  "prince": {
+    "bust_front_y": -0.290,
+    "underbust_front_y": -0.084,
+    "bust_front_projection_m": 0.206,
+    "waist_width_m": 0.154,
+    "hip_width_m": 0.439,
+    "thigh_width_m": 0.152,
+    "shoulder_width_m": 0.381,
+    "unitard_boundary_edges": 0
+  },
+  "what_is_wrong": "Blonde still shows at the temples. Hair is a smooth cap plus one tail, not the two photo styles. The face is mostly covered. Flower's tail has holes. The bust is a round lobe. Hip widths match each other. See NOTICE-holly-bodies.md."
+}
