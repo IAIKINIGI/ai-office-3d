@@ -1,6 +1,7 @@
 import { S } from './scope.js';
 import { loadJson } from './shared.js';
 import './overlap-check.js';
+import { renderCityPlan } from './city-plan.js';
 
 
 S.facadeMat = function facadeMat(tintIdx, rx, ry) {
@@ -1719,7 +1720,11 @@ S.sealRoads = function sealRoads() {
     }
     if (avenueHits && walk) {
       const full = new S.THREE.Box3().setFromObject(walk);
-      S.scene.remove(walk); S.scene.remove(road);
+      S.scene.remove(walk, road);
+      walk.geometry.dispose();
+      road.geometry.dispose();
+      // Each plane owns its material and map until a replacement strip uses it.
+      const unused = new Set([walk.material, road.material]);
       for (let z = full.min.z; z < full.max.z - 0.05; z += 4) {
         const h = Math.min(4, full.max.z - z);
         const zc = z + h / 2;
@@ -1727,15 +1732,21 @@ S.sealRoads = function sealRoads() {
         for (let x = -8; x <= 8; x += 4) if (blocked(x, zc)) roadOk = false;
         for (let x = -15; x <= 15; x += 5) if (blocked(x, zc)) walkOk = false;
         if (walkOk) {
+          unused.delete(walk.material);
           const m = new S.THREE.Mesh(new S.THREE.PlaneGeometry(33, h), walk.material);
           m.rotation.x = -Math.PI / 2; m.position.set(0, 0.04, zc);
           m.userData.planRoad = 'walk'; S.scene.add(m);
         }
         if (roadOk) {
+          unused.delete(road.material);
           const m = new S.THREE.Mesh(new S.THREE.PlaneGeometry(16.2, h), road.material);
           m.rotation.x = -Math.PI / 2; m.position.set(0, 0.07, zc);
           m.userData.planRoad = 'road'; S.scene.add(m);
         }
+      }
+      for (const material of unused) {
+        material.map.dispose();
+        material.dispose();
       }
     }
   }
@@ -1765,7 +1776,11 @@ S.sealRoads = function sealRoads() {
     if (!o.isMesh || o.userData.planRoad !== 'mark' || o.isInstancedMesh) return;
     if (blocked(o.position.x, o.position.z)) marks.push(o);
   });
-  marks.forEach(o => { if (o.parent) o.parent.remove(o); });
+  // Non-instanced marks have individual boxes but share paint with other marks.
+  for (const mark of marks) {
+    mark.removeFromParent();
+    mark.geometry.dispose();
+  }
   let overlap = 0, checked = 0;
   S.scene.updateMatrixWorld(true);
   S.scene.traverse(o => {
@@ -2834,241 +2849,7 @@ window.__ORANGE = {"pts":[{"x":13.19,"z":-55.37,"w":5.6},{"x":14.3,"z":-55.55,"w
 
 export function initDistrict() {
 
-window.__renderCityPlan = function (withRoads, highwayOnly, opts) {
-  opts = opts || {};
-  const W = 2048;
-  const occupancy = !!opts.occupancy;
-  // Same 1.6 m mesh-AABB cutoff as the clean plan Andrew reviews, so short
-  // sheds that live inside combined city meshes are included, but low ground
-  // decks that are invisible on the plan are not.
-  const minH = 1.6;
-  const buildings = [];
-  const takeMesh = (o) => {
-    if (!o.isMesh || !o.geometry) return;
-    const box = new S.THREE.Box3().setFromObject(o);
-    if (box.max.y - box.min.y < minH) return;
-    buildings.push(o);
-  };
-  if (window.__city) {
-    window.__city.updateMatrixWorld(true);
-    window.__city.traverse(takeMesh);
-  }
-  const extra = [];
-  if (S.oldSiteFill) extra.push(S.oldSiteFill);
-  extra.forEach(root => {
-    root.updateMatrixWorld(true);
-    root.traverse(takeMesh);
-  });
-
-  const roads = [];
-  S.scene.traverse(o => { if (o.isMesh && o.userData.planRoad) roads.push(o); });
-  const inHighway = (m) => {
-    let n = m;
-    while (n) { if (n === window.__hwGroup) return true; n = n.parent; }
-    return false;
-  };
-  const shownRoads = highwayOnly ? roads.filter(inHighway) : roads;
-  const bounds = new S.THREE.Box3();
-  buildings.forEach(m => bounds.expandByObject(m));
-  bounds.expandByPoint(new S.THREE.Vector3(-S.FW / 2, 0, -S.FD / 2));
-  bounds.expandByPoint(new S.THREE.Vector3(S.FW / 2, 30, S.FD / 2));
-  roads.forEach(m => bounds.expandByObject(m));
-  let world, half, cx, cz, x0, x1, z0, z1;
-  if (opts.fixed !== false) {
-    // Same 210 m orthographic frame as docs/city-plan.md
-    world = 210;
-    half = world / 2;
-    x0 = -100.76154028251767;
-    z0 = -87.36261804588139;
-    x1 = x0 + world;
-    z1 = z0 + world;
-    cx = x0 + half;
-    cz = z0 + half;
-  } else {
-    const spanNeed = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) + 24;
-    world = Math.ceil(spanNeed / 10) * 10;
-    half = world / 2;
-    cx = (bounds.min.x + bounds.max.x) / 2;
-    cz = (bounds.min.z + bounds.max.z) / 2;
-    x0 = cx - half; x1 = cx + half;
-    z0 = cz - half; z1 = cz + half;
-  }
-  const savedVis = [];
-  S.scene.traverse(o => savedVis.push([o, o.visible]));
-  S.scene.traverse(o => { o.visible = false; });
-  S.scene.visible = true;
-  const show = (o) => { let n = o; while (n) { n.visible = true; n = n.parent; } };
-  const ground = new S.THREE.Mesh(new S.THREE.PlaneGeometry(world + 40, world + 40), new S.THREE.MeshBasicMaterial({ color: 0xffffff }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(cx, -0.4, cz);
-  S.scene.add(ground);
-  show(ground);
-  const grey = new S.THREE.MeshBasicMaterial({ color: 0x8d939c });
-  const savedMat = buildings.map(m => [m, m.material]);
-  const edgeMat = new S.THREE.LineBasicMaterial({ color: 0x2a2e33 });
-  const edgeLines = [];
-  buildings.forEach(m => {
-    m.material = grey;
-    show(m);
-    const line = new S.THREE.LineSegments(new S.THREE.EdgesGeometry(m.geometry, 28), edgeMat);
-    m.add(line);
-    edgeLines.push(line);
-  });
-  let office = null, atomLot = null;
-  if (!occupancy) {
-    const twFw = S.TOWER_FW || S.FW, twFd = S.TOWER_FD || S.FD;
-    office = new S.THREE.Mesh(new S.THREE.BoxGeometry(twFw, 1.2, twFd), new S.THREE.MeshBasicMaterial({ color: 0xff2ad0 }));
-    office.position.set(S.TOWER_X || 0, 0.2, S.TOWER_Z || 0);
-    office.rotation.y = ((S.TOWER_ROT != null) ? S.TOWER_ROT : 138) * Math.PI / 180;
-    const officeLine = new S.THREE.LineSegments(new S.THREE.EdgesGeometry(office.geometry), new S.THREE.LineBasicMaterial({ color: 0x7a1060 }));
-    office.add(officeLine);
-    S.scene.add(office);
-    show(office);
-    atomLot = new S.THREE.Mesh(new S.THREE.BoxGeometry(6.6, 1.2, 6.6), new S.THREE.MeshBasicMaterial({ color: 0xd4a017 }));
-    atomLot.position.set(42.4, 0.2, -37.2);
-    const atomLine = new S.THREE.LineSegments(new S.THREE.EdgesGeometry(atomLot.geometry), new S.THREE.LineBasicMaterial({ color: 0x7a5a08 }));
-    atomLot.add(atomLine);
-    S.scene.add(atomLot);
-    show(atomLot);
-  } else if (window.__atom) {
-    // Keep the ATOM lot occupied so clearance tests see it, without the gold overlay.
-    atomLot = new S.THREE.Mesh(new S.THREE.BoxGeometry(6.6, 1.2, 6.6), new S.THREE.MeshBasicMaterial({ color: 0x8d939c }));
-    atomLot.position.set(42.4, 0.2, -37.2);
-    S.scene.add(atomLot);
-    show(atomLot);
-  }
-  const savedRoad = [];
-  const roadFlat = new S.THREE.MeshBasicMaterial({ color: 0x4e5966 });
-  const walkFlat = new S.THREE.MeshBasicMaterial({ color: 0xb7c0c8 });
-  const markFlat = new S.THREE.MeshBasicMaterial({ color: 0xf7f4ea });
-  const hwyFlat = new S.THREE.MeshBasicMaterial({ color: 0xff7a18 });
-  if (withRoads || highwayOnly) {
-    shownRoads.forEach(m => {
-      savedRoad.push([m, m.material]);
-      m.material = highwayOnly ? hwyFlat : (m.userData.planRoad === 'walk' ? walkFlat : (m.userData.planRoad === 'mark' ? markFlat : roadFlat));
-      show(m);
-    });
-  }
-  const cam = new S.THREE.OrthographicCamera(-half, half, half, -half, 0.1, 800);
-  cam.position.set(cx, 240, cz);
-  cam.up.set(0, 0, -1);
-  cam.lookAt(cx, 0, cz);
-  const prevTarget = S.renderer.getRenderTarget();
-  const prevSize = S.renderer.getSize(new S.THREE.Vector2());
-  const prevPR = S.renderer.getPixelRatio();
-  const prevFog = S.scene.fog;
-  const prevBg = S.scene.background;
-  S.scene.fog = null;
-  S.scene.background = new S.THREE.Color(0xffffff);
-  const rt = new S.THREE.WebGLRenderTarget(W, W);
-  S.renderer.setPixelRatio(1);
-  S.renderer.setSize(W, W, false);
-  S.renderer.setRenderTarget(rt);
-  S.renderer.setClearColor(0xffffff, 1);
-  S.renderer.render(S.scene, cam);
-  const buf = new Uint8Array(W * W * 4);
-  S.renderer.readRenderTargetPixels(rt, 0, 0, W, W, buf);
-  S.renderer.setRenderTarget(prevTarget);
-  S.renderer.setPixelRatio(prevPR);
-  S.renderer.setSize(prevSize.x, prevSize.y, false);
-  S.scene.fog = prevFog;
-  S.scene.background = prevBg;
-  savedVis.forEach(([o, v]) => { o.visible = v; });
-  savedMat.forEach(([m, mat]) => { m.material = mat; });
-  savedRoad.forEach(([m, mat]) => { m.material = mat; });
-  edgeLines.forEach(l => l.parent && l.parent.remove(l));
-  S.scene.remove(ground);
-  if (office) S.scene.remove(office);
-  if (atomLot) S.scene.remove(atomLot);
-  rt.dispose();
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = W;
-  const g = canvas.getContext('2d');
-  const img = g.createImageData(W, W);
-  for (let y = 0; y < W; y++) {
-    const src = (W - 1 - y) * W * 4;
-    img.data.set(buf.subarray(src, src + W * 4), y * W * 4);
-  }
-  g.putImageData(img, 0, 0);
-  const mpp = world / W;
-  if (occupancy) {
-    const occ = new Uint8Array(W * W);
-    let nOcc = 0;
-    const data = img.data;
-    for (let i = 0, p = 0; i < W * W; i++, p += 4) {
-      // Anything not near-white is a building, shed, road, rail, or highway.
-      if (data[p] < 230 || data[p + 1] < 230 || data[p + 2] < 230) {
-        occ[i] = 1; nOcc++;
-      }
-    }
-    return {
-      png: canvas.toDataURL('image/png'),
-      occupancy: occ,
-      occupied: nOcc,
-      width: W, height: W,
-      x0, x1, z0, z1, cx, cz, world,
-      metersPerPixel: mpp,
-      north: '-Z is up',
-    };
-  }
-  g.strokeStyle = 'rgba(20,24,28,0.22)';
-  g.lineWidth = 1;
-  g.fillStyle = '#1a1e22';
-  g.font = '22px sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (let x = Math.ceil(x0 / 10) * 10; x <= x1; x += 10) {
-    const px = (x - x0) / world * W;
-    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, W); g.stroke();
-    if (x % 20 === 0) g.fillText(String(x), px, 28);
-  }
-  g.textAlign = 'left';
-  for (let z = Math.ceil(z0 / 10) * 10; z <= z1; z += 10) {
-    const py = (z - z0) / world * W;
-    g.beginPath(); g.moveTo(0, py); g.lineTo(W, py); g.stroke();
-    if (z % 20 === 0) g.fillText(String(z), 8, py - 12);
-  }
-  const barM = 50;
-  const barPx = barM / mpp;
-  const bx = 48, by = W - 56;
-  g.strokeStyle = '#111';
-  g.lineWidth = 4;
-  g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + barPx, by); g.stroke();
-  g.lineWidth = 3;
-  g.beginPath(); g.moveTo(bx, by - 8); g.lineTo(bx, by + 8); g.moveTo(bx + barPx, by - 8); g.lineTo(bx + barPx, by + 8); g.stroke();
-  g.font = '24px sans-serif';
-  g.textAlign = 'center';
-  g.fillText('50 m', bx + barPx / 2, by - 18);
-  const nx = W - 90, ny = 100;
-  g.strokeStyle = '#111';
-  g.fillStyle = '#111';
-  g.lineWidth = 4;
-  g.beginPath(); g.moveTo(nx, ny + 50); g.lineTo(nx, ny - 36); g.stroke();
-  g.beginPath(); g.moveTo(nx, ny - 48); g.lineTo(nx - 14, ny - 20); g.lineTo(nx + 14, ny - 20); g.closePath(); g.fill();
-  g.font = '28px sans-serif';
-  g.textAlign = 'center';
-  g.fillText('N', nx, ny - 70);
-  const label = (wx, wz, text, color, dx, dy) => {
-    const px = (wx - x0) / world * W + (dx || 0);
-    const py = (wz - z0) / world * W + (dy || 0);
-    g.fillStyle = color;
-    g.font = '28px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(text, px, py);
-  };
-  label(S.TOWER_X || 0, S.TOWER_Z || 0, 'H TOWER', '#c01880', 0, 52);
-  label(42.4, -37.2, 'ATOM', '#8a6a10', 0, -22);
-
-  return {
-    png: canvas.toDataURL('image/png'),
-    width: W,
-    height: W,
-    x0, x1, z0, z1, cx, cz, world,
-    metersPerPixel: mpp,
-    north: '-Z is up',
-  };
-};
+  window.__renderCityPlan = renderCityPlan;
 
 loadJson('assets/city/streets.json').then(S.applyStreetGraph).catch(err => console.error('streets', err));
 
