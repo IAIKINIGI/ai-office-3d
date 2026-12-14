@@ -31,21 +31,26 @@ S.applyFloorRoster = function applyFloorRoster(floors) {
 }
 
 
-S.whenTex = function whenTex(tex, fn) {
-  if (tex.image && tex.image.width > 0) { fn(tex); return; }
-  if (!tex.userData._wait) tex.userData._wait = [];
-  tex.userData._wait.push(fn);
-};
+export async function loadJson(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response.json();
+}
 
-S.loadTex = function loadTex(uri, { repeat, wrap, colorSpace = S.THREE.SRGBColorSpace, anisotropy = 4 } = {}) {
-  const t = S.loader.load(uri, () => {
-    const crops = t.userData && t.userData._crops;
-    if (crops) crops.forEach(c => { c.image = t.image; c.needsUpdate = true; });
-    const wait = t.userData && t.userData._wait;
-    if (wait) wait.forEach(fn => fn(t));
+// Keep pending views out of Texture.userData: Three copies userData when cloning.
+const pendingViews = new WeakMap();
+
+function loadTex(key, { repeat, wrap } = {}) {
+  const t = S.loader.load(S.TEX[key], texture => {
+    for (const view of pendingViews.get(texture)) view.needsUpdate = true;
+    pendingViews.delete(texture);
+  }, undefined, () => {
+    pendingViews.delete(t);
+    console.error(`Could not load office texture: ${key}`);
   });
-  t.colorSpace = colorSpace;
-  t.anisotropy = anisotropy;
+  pendingViews.set(t, []);
+  t.colorSpace = S.THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   if (wrap) { t.wrapS = t.wrapT = S.THREE.RepeatWrapping; }
   if (repeat) t.repeat.set(repeat[0], repeat[1]);
   return t;
@@ -53,25 +58,25 @@ S.loadTex = function loadTex(uri, { repeat, wrap, colorSpace = S.THREE.SRGBColor
 
 
 
-// Crop helpers — neon sheet: 6 signs side by side; billboards: 4 stacked
+// Texture.clone() schedules an upload even when the image is still null.
+// Share the source, but give each facade/sign its own UV transform.
+S.textureView = function textureView(sheet) {
+  const view = new S.THREE.Texture();
+  view.source = sheet.source;
+  view.wrapS = sheet.wrapS;
+  view.wrapT = sheet.wrapT;
+  view.anisotropy = sheet.anisotropy;
+  view.colorSpace = sheet.colorSpace;
+  const pending = pendingViews.get(sheet);
+  if (pending) pending.push(view);
+  else if (sheet.image?.width) view.needsUpdate = true;
+  return view;
+};
+
 S.cropSheet = function cropSheet(sheet, u0, v0, u1, v1) {
-  const t = sheet.clone();
+  const t = S.textureView(sheet);
   t.repeat.set(u1 - u0, v1 - v0);
   t.offset.set(u0, v0);
-  t.colorSpace = S.THREE.SRGBColorSpace;
-  // The source image arrives async. Cloning early copies a null image, and
-  // needsUpdate then warns (and the crop stays blank) every upload.
-  t.needsUpdate = false;
-  const sync = () => {
-    if (!sheet.image || !(sheet.image.width > 0)) return false;
-    t.image = sheet.image;
-    t.needsUpdate = true;
-    return true;
-  };
-  if (!sync()) {
-    if (!sheet.userData._crops) sheet.userData._crops = [];
-    sheet.userData._crops.push(t);
-  }
   return t;
 }
 
@@ -180,26 +185,14 @@ S.scene.background = new S.THREE.Color(0x0a0618);
 S.loader = new S.THREE.TextureLoader();
 
 
-S.texFacade = S.loadTex(S.TEX.facade, { wrap: true, repeat: [1, 2] });
-
-S.texStreet = S.loadTex(S.TEX.street, { wrap: true, repeat: [8, 8] });
-
-S.texSkyline = S.loadTex(S.TEX.skyline);
-
-S.texNeonSheet = S.loadTex(S.TEX.neon_signs);
-
-S.texBillSheet = S.loadTex(S.TEX.billboards);
-
-S.texKoi = S.loadTex(S.TEX.koi);
-
-S.texDancer = S.loadTex(S.TEX.dancer);
-
-S.texEmblem = S.loadTex(S.TEX.corp_emblem);
-
-
-S.neonCrops = [];
-
-for (let i = 0; i < 6; i++) S.neonCrops.push(S.cropSheet(S.texNeonSheet, i / 6 + 0.01, 0.02, (i + 1) / 6 - 0.01, 0.98));
+S.texFacade = loadTex('facade', { wrap: true, repeat: [1, 2] });
+S.texStreet = loadTex('street', { wrap: true, repeat: [8, 8] });
+S.texSkyline = loadTex('skyline');
+S.texNeonSheet = loadTex('neon_signs');
+S.texBillSheet = loadTex('billboards');
+S.texKoi = loadTex('koi');
+S.texDancer = loadTex('dancer');
+S.texEmblem = loadTex('corp_emblem');
 
 S.billCrops = [];
 

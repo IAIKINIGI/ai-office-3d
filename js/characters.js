@@ -1,4 +1,5 @@
 import { S } from './scope.js';
+import { loadJson } from './shared.js';
 
 
 // Longer keys first so Hailey2 is not swallowed by Hailey.
@@ -2571,11 +2572,10 @@ S.retargetPennyClip = function retargetPennyClip(sourceRoot, clip, outName, pair
 S.attachPenny = function attachPenny() {
   const agent = S.castById.penny;
   if (!agent) return;
-  const loadGltf = (url) => new Promise((resolve, reject) => S.gltfLoader.load(url, resolve, undefined, reject));
   Promise.all([
-    fetch('assets/characters/bone-map-mixamo.json').then(r => r.json()),
-    loadGltf('assets/characters/penny.glb'),
-    loadGltf('assets/characters/quaternius/AnimationLibrary_Godot_Standard.gltf'),
+    loadJson('assets/characters/bone-map-mixamo.json'),
+    S.gltfLoader.loadAsync('assets/characters/penny.glb'),
+    S.gltfLoader.loadAsync('assets/characters/quaternius/AnimationLibrary_Godot_Standard.gltf'),
   ]).then(([map, pennyGltf, srcGltf]) => {
     const model = pennyGltf.scene;
     const source = srcGltf.scene;

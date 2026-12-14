@@ -1,13 +1,11 @@
 import { S } from './scope.js';
+import { loadJson } from './shared.js';
 import './overlap-check.js';
 
 
 S.facadeMat = function facadeMat(tintIdx, rx, ry) {
-  const fac = S.texFacade.clone();
-  fac.needsUpdate = false;
-  fac.wrapS = fac.wrapT = S.THREE.RepeatWrapping;
+  const fac = S.textureView(S.texFacade);
   fac.repeat.set(rx, ry); fac.offset.set(S.rng() * 2, S.rng() * 2);
-  S.whenTex(S.texFacade, () => { fac.image = S.texFacade.image; fac.needsUpdate = true; });
   // dark facade — texture only as crushed emissive windows, never a bright flat plane
   return new S.THREE.MeshStandardMaterial({
     color: 0x080a10,
@@ -777,34 +775,21 @@ S.loadHovercars = function loadHovercars() {
 }
 
 
-S.loadDinerVariant = function loadDinerVariant(name) {
-  if (!S.dinerVariantCache[name]) {
-    S.dinerVariantCache[name] = new Promise((resolve, reject) => {
-      S.gltfLoader.load('assets/signs/cyberpunk-diner-sign-' + name + '.glb', gltf => resolve(gltf.scene), undefined, reject);
-    });
-  }
-  return S.dinerVariantCache[name];
-}
-
-
-S.loadDinerText = function loadDinerText(file) {
-  if (!S.dinerTextCache[file]) {
-    S.dinerTextCache[file] = new Promise((resolve, reject) => {
-      new S.THREE.TextureLoader().load('assets/signs/texts/' + file, tex => {
-        tex.flipY = false;
-        tex.colorSpace = S.THREE.SRGBColorSpace;
-        tex.needsUpdate = true;
-        resolve(tex);
-      }, undefined, reject);
-    });
-  }
-  return S.dinerTextCache[file];
-}
-
-
-S.placeDinerSign = function placeDinerSign(spec) {
-  return Promise.all([S.loadDinerVariant(spec.variant), S.loadDinerText(spec.text)]).then(([src, tex]) => {
-    const sign = src.clone(true);
+async function loadDinerSigns() {
+  // Two signs use the same ramen model. Only keep the cache during placement.
+  const variants = new Map();
+  const signs = await Promise.all(S.DINER_SIGNS.map(async spec => {
+    if (!variants.has(spec.variant)) {
+      variants.set(spec.variant, S.gltfLoader.loadAsync(`assets/signs/cyberpunk-diner-sign-${spec.variant}.glb`));
+    }
+    const [gltf, tex] = await Promise.all([
+      variants.get(spec.variant),
+      S.loader.loadAsync(`assets/signs/texts/${spec.text}`),
+    ]);
+    tex.flipY = false;
+    tex.colorSpace = S.THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    const sign = gltf.scene.clone(true);
     sign.scale.setScalar(S.SIGN_SCALE);
     sign.position.set(spec.x, spec.y, spec.z);
     sign.rotation.y = spec.yaw;
@@ -837,19 +822,9 @@ S.placeDinerSign = function placeDinerSign(spec) {
     }
     S.scene.add(sign);
     return sign;
-  });
-}
-
-
-S.whenCityReady = function whenCityReady() {
-  if (window.__city) return Promise.resolve();
-  return new Promise(resolve => {
-    const timer = setInterval(() => {
-      if (!window.__city) return;
-      clearInterval(timer);
-      resolve();
-    }, 80);
-  });
+  }));
+  window.__dinerSigns = signs;
+  console.info('[signs]', signs.length);
 }
 
 
@@ -1200,11 +1175,6 @@ S.pavingMap = function pavingMap() {
 
 S.buildAvenue = function buildAvenue() {
   const z0 = 52, z1 = 106, zc = (z0 + z1) / 2, len = z1 - z0;
-  const tile = S.texStreet.clone();
-  tile.wrapS = tile.wrapT = S.THREE.RepeatWrapping;
-  tile.repeat.set(6, 14);
-  tile.needsUpdate = false;
-  S.whenTex(S.texStreet, () => { tile.image = S.texStreet.image; tile.needsUpdate = true; });
   S.gndMat.map = S.asphaltMap();
   S.gndMat.color.set(0xffffff);
   S.gndMat.needsUpdate = true;
@@ -1876,6 +1846,7 @@ S.loadCyberCity = function loadCyberCity() {
     city.updateMatrixWorld(true);
     S.darkenCityGround(city);
     window.__city = city;
+    loadDinerSigns().catch(err => console.error('diner signs', err));
     if (window.__streets) S.addStreetLights(window.__streets.lights || []);
     S.dressCityFacades(city);
     S.sealRoads();
@@ -1900,7 +1871,6 @@ S.darkenCityGround = function darkenCityGround(city) {
       if (m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.45) return;
       // Flat city slabs are the ground roads and sidewalks. Keep them matte and dark
       // so night exposure and bloom cannot turn them white.
-      m.map = wide ? S.asphaltMap() : S.pavingMap();
       m.color.set(wide ? 0x14181c : 0x323840);
       m.map = null;
       m.emissive && m.emissive.set(0x000000);
@@ -2311,10 +2281,17 @@ S.groundOnY = function groundOnY(obj) {
 }
 
 
-S.loadGltf = function loadGltf(base, name) {
-  return new Promise((resolve, reject) => {
-    S.gltfLoader.load(S.glbUrl(base + name), gltf => resolve(gltf.scene), undefined, reject);
-  });
+async function loadOptionalModel(base, name) {
+  try {
+    return await S.gltfLoader.loadAsync(S.glbUrl(base + name));
+  } catch (err) {
+    console.warn(`Skipping optional model ${base}${name}`, err);
+    return null;
+  }
+}
+
+function loadScenes(base, names) {
+  return Promise.all(names.map(async name => (await loadOptionalModel(base, name))?.scene));
 }
 
 export function initCitySky() {
@@ -2833,16 +2810,6 @@ S.DINER_SIGNS = [
   { variant: 'ramen', text: 'h-industry-mart.png', color: S.CYAN, x: 16.55, y: 3, z: 24.4, yaw: Math.PI / 2 },
 ];
 
-S.dinerVariantCache = {};
-
-S.dinerTextCache = {};
-
-S.whenCityReady().then(() => Promise.all(S.DINER_SIGNS.map(S.placeDinerSign))).then(signs => {
-  window.__dinerSigns = signs;
-  console.info('[signs]', signs.length);
-}).catch(err => console.error('diner signs', err));
-
-
 // Street pedestrians and office/plaza props. Girl keeps her original outfit:
 // the added StreetWear dress is never shown.
 S.streetGirls = [];
@@ -3103,7 +3070,7 @@ window.__renderCityPlan = function (withRoads, highwayOnly, opts) {
   };
 };
 
-fetch('assets/city/streets.json').then(r => r.json()).then(S.applyStreetGraph).catch(err => console.error('streets', err));
+loadJson('assets/city/streets.json').then(S.applyStreetGraph).catch(err => console.error('streets', err));
 
 S.streetLightsOn = false;
 
@@ -3127,9 +3094,9 @@ S.kenneyBuildings = [];
     const skyNames = ['building-skyscraper-a.glb','building-skyscraper-b.glb','building-skyscraper-c.glb','building-skyscraper-d.glb','building-skyscraper-e.glb'];
     const midNames = ['building-a.glb','building-e.glb','building-h.glb','building-k.glb'];
     const carNames = ['sedan-sports.glb','hatchback-sports.glb','race-future.glb','suv-luxury.glb','taxi.glb','van.glb','truck.glb','delivery.glb'];
-    const skies = await Promise.all(skyNames.map(n => S.loadGltf(S.MODEL_BASE_CITY, n).catch(() => null)));
-    const mids = await Promise.all(midNames.map(n => S.loadGltf(S.MODEL_BASE_CITY, n).catch(() => null)));
-    const carScenes = await Promise.all(carNames.map(n => S.loadGltf(S.MODEL_BASE_CARS, n).catch(() => null)));
+    const skies = await loadScenes(S.MODEL_BASE_CITY, skyNames);
+    const mids = await loadScenes(S.MODEL_BASE_CITY, midNames);
+    const carScenes = await loadScenes(S.MODEL_BASE_CARS, carNames);
     // Place Kenney skyscrapers as framing mid-distance towers (gaps preserved)
     const slots = [
       { x: -55, z: 8, s: 20, neon: 0x00f0ff },
@@ -3274,9 +3241,6 @@ S.kenneyBuildings = [];
 
     // ---- Variant A: Quaternius CC0 clothed walkers (see models/runtime/people/quaternius/LICENSE.txt) ----
     if (S.PEOPLE_VARIANT === 'a') {
-      const loadGltfFull = (base, name) => new Promise((resolve, reject) => {
-        S.gltfLoader.load(S.glbUrl(base + name), gltf => resolve(gltf), undefined, reject);
-      });
       const QBASE = 'models/runtime/people/quaternius/';
       // char_shirt.glb excluded — chibi/big-head proportions (headFrac~0.29)
       // hooded.glb dropped — hood silhouette reads oversized/chibi at street distance
@@ -3286,7 +3250,7 @@ S.kenneyBuildings = [];
         'casual.glb', 'woman_casual.glb',
         'scifi.glb', 'woman1.glb', 'woman3.glb',
       ];
-      const qGltfs = await Promise.all(qFiles.map(n => loadGltfFull(QBASE, n).catch(e => { console.warn('[people-a] fail', n, e); return null; })));
+      const qGltfs = await Promise.all(qFiles.map(name => loadOptionalModel(QBASE, name)));
       const templates = [];
       qGltfs.forEach((gltf, i) => {
         if (!gltf) return;
