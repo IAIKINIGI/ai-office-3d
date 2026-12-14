@@ -202,18 +202,6 @@ S.makeGlitchHolo = function makeGlitchHolo(x, z, accentHex) {
 }
 
 
-S.makeHero = function makeHero() {
-  const g = new S.THREE.Group();
-  // dark silhouette flyer
-  S.box(0.4, 1.2, 0.35, S.M(0x0a0a12), 0, 0, 0, g);
-  S.box(0.35, 0.35, 0.35, S.M(0x1a1520), 0, 0.85, 0, g);
-  const trail = new S.THREE.Mesh(new S.THREE.PlaneGeometry(6, 0.25), new S.THREE.MeshBasicMaterial({ color: 0xff2a6d, transparent: true, opacity: 0.7, blending: S.THREE.AdditiveBlending, depthWrite: false, side: S.THREE.DoubleSide, toneMapped: false }));
-  trail.position.set(0, -0.4, 0); trail.rotation.z = Math.PI / 2; g.add(trail);
-  g.visible = false; S.scene.add(g);
-  S.heroes.push({ g, active: false, t0: 0, kind: 'fly' });
-}
-
-
 S.car = function car(color, lane, speed, x, hover = false) {
   const g = new S.THREE.Group();
   // wedge sports body — always dark gunmetal; `color` is neon accent only
@@ -259,13 +247,16 @@ S.car = function car(color, lane, speed, x, hover = false) {
 }
 
 
-S.pointOnLoop = function pointOnLoop(pts, u) {
+S.pointOnLoop = function pointOnLoop(pts, u, out = {}) {
   const n = pts.length;
   const f = (((u % 1) + 1) % 1) * n;
   const i = Math.floor(f) % n;
   const t = f - Math.floor(f);
   const a = pts[i], b = pts[(i + 1) % n];
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+  out.x = a.x + (b.x - a.x) * t;
+  out.y = a.y + (b.y - a.y) * t;
+  out.z = a.z + (b.z - a.z) * t;
+  return out;
 }
 
 
@@ -829,6 +820,7 @@ async function loadDinerSigns() {
 }
 
 
+const walkPoint = {}, walkAhead = {};
 S.updateStreetGirls = function updateStreetGirls(dt) {
   if (window.__sidewalkLoop && S.streetGirls[0] && S.streetGirls[0].route !== window.__sidewalkLoop) {
     const route = window.__sidewalkLoop;
@@ -844,8 +836,8 @@ S.updateStreetGirls = function updateStreetGirls(dt) {
   for (const g of S.streetGirls) {
     if (!g.route || g.route.length < 2) continue;
     g.u = (g.u + dt * g.mps / g.len) % 1;
-    const p = S.pointOnLoop(g.route, g.u);
-    const n = S.pointOnLoop(g.route, g.u + 0.01);
+    const p = S.pointOnLoop(g.route, g.u, walkPoint);
+    const n = S.pointOnLoop(g.route, g.u + 0.01, walkAhead);
     g.root.position.set(p.x, g.lift || 0, p.z);
     const dx = n.x - p.x, dz = n.z - p.z;
     if (dx * dx + dz * dz > 1e-6) g.root.rotation.y = Math.atan2(dx, dz);
@@ -1385,163 +1377,7 @@ S.buildDistrict = function buildDistrict(lane) {
     const r = 56;
     hw.push({ x: Math.cos(a) * r, z: Math.sin(a) * r - 10, y: 8.4 });
   }
-  // The old north flyover is not built. The orange loop replaces it in sealRoads.
-  function addHighwayLook(runs) {
-  if (window.__hwGroup) S.scene.remove(window.__hwGroup);
-  const hwGroup = new S.THREE.Group();
-  hwGroup.name = 'highway';
-  window.__hwGroup = hwGroup;
-  S.scene.add(hwGroup);
-  const deckMat = new S.THREE.MeshStandardMaterial({ color: 0x3a414c, roughness: 0.9, metalness: 0.06, side: S.THREE.DoubleSide });
-  const railMat = new S.THREE.MeshStandardMaterial({ color: 0x8b95a6, metalness: 0.35, roughness: 0.55 });
-  const pillarMat = new S.THREE.MeshStandardMaterial({ color: 0x9aa4b4, metalness: 0.25, roughness: 0.6 });
-  runs.forEach(run => {
-    if (run.length < 2) return;
-    const deck = new S.THREE.Mesh(S.roadRibbon(run, 4.6, (p) => p.y), deckMat);
-    deck.userData.planRoad = 'road';
-    hwGroup.add(deck);
-  });
-  const hwDash = [];
-  const posts = [];
-  const barriers = [];
-  const neons = [];
-  let hwPillarN = 0;
-  runs.forEach(run => {
-    run.forEach((p, i) => {
-      const n = run[Math.min(run.length - 1, i + 1)];
-      const prev = run[Math.max(0, i - 1)];
-      let x = n.x - prev.x, z = n.z - prev.z;
-      const l = Math.hypot(x, z) || 1;
-      const tx = x / l, tz = z / l, px = -tz, pz = tx;
-      const yaw = Math.atan2(tx, tz);
-      if (i % 2 === 0) {
-        for (const off of [-1.7, 0, 1.7]) hwDash.push({ x: p.x + px * off, z: p.z + pz * off, y: p.y + 0.1, yaw });
-      }
-      if (i < run.length - 1) {
-        const dx = n.x - p.x, dz = n.z - p.z;
-        const seg = Math.hypot(dx, dz) || 1;
-        const mx = (p.x + n.x) / 2, mz = (p.z + n.z) / 2, my = (p.y + n.y) / 2;
-        const syaw = Math.atan2(dx / seg, dz / seg);
-        const spx = -dz / seg, spz = dx / seg;
-        for (const side of [-1, 1]) {
-          barriers.push({ x: mx + spx * 4.5 * side, y: my + 0.48, z: mz + spz * 4.5 * side, yaw: syaw, len: seg + 0.15 });
-          neons.push({ x: mx + spx * 4.68 * side, y: my + 0.98, z: mz + spz * 4.68 * side, yaw: syaw, len: seg + 0.05, mag: side > 0 });
-        }
-      }
-      if (i % 2 === 0) {
-        posts.push({ x: p.x + px * 4.5, y: p.y + 0.48, z: p.z + pz * 4.5 });
-        posts.push({ x: p.x - px * 4.5, y: p.y + 0.48, z: p.z - pz * 4.5 });
-      }
-      if (i % 4 !== 0) return;
-      const pillar = S.box(1.15, p.y, 1.15, pillarMat, p.x, p.y / 2, p.z, hwGroup);
-      pillar.userData.planRoad = 'road';
-      const cap = S.box(1.5, 0.18, 1.5, railMat, p.x, p.y - 0.08, p.z, hwGroup);
-      cap.userData.planRoad = 'road';
-      const sx = p.x + px * 4.0, sz = p.z + pz * 4.0;
-      const mag = i % 8 === 0;
-      S.box(0.14, 3.1, 0.14, railMat, sx, p.y + 1.7, sz, hwGroup);
-      S.box(0.85, 0.1, 0.18, S.E(mag ? 0xff2a6d : 0x39f3ff, 2.4), sx, p.y + 3.2, sz, hwGroup);
-      // Glowing head stays on every pillar. A real light only on every 6th.
-      if ((hwPillarN++ % 6) === 0) {
-        const lamp = new S.THREE.PointLight(mag ? 0xff4d86 : 0x7af6ff, 18, 22, 2);
-        lamp.position.set(sx, p.y + 3.0, sz);
-        hwGroup.add(lamp);
-      }
-    });
-  });
-  const dummy = new S.THREE.Object3D();
-  function hwInst(list, geo, mat, place, kind) {
-    if (!list.length) return;
-    const mesh = new S.THREE.InstancedMesh(geo, mat, list.length);
-    mesh.frustumCulled = false;
-    mesh.castShadow = false;
-    mesh.userData.planRoad = kind;
-    list.forEach((item, i) => { place(dummy, item); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); });
-    hwGroup.add(mesh);
-  }
-  hwInst(hwDash, new S.THREE.BoxGeometry(1, 1, 1), new S.THREE.MeshBasicMaterial({ color: 0xfff4c8, toneMapped: false }), (d, it) => {
-    d.position.set(it.x, it.y, it.z);
-    d.rotation.set(0, it.yaw, 0);
-    d.scale.set(0.22, 0.045, 2.3);
-  }, 'mark');
-  hwInst(barriers, new S.THREE.BoxGeometry(1, 1, 1), railMat, (d, it) => {
-    d.position.set(it.x, it.y, it.z);
-    d.rotation.set(0, it.yaw, 0);
-    d.scale.set(0.22, 0.85, it.len);
-  }, 'road');
-  hwInst(posts, new S.THREE.BoxGeometry(0.16, 0.9, 0.16), railMat, (d, it) => {
-    d.position.set(it.x, it.y, it.z);
-    d.rotation.set(0, 0, 0);
-    d.scale.set(1, 1, 1);
-  }, 'road');
-  const neonMat = new S.THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  if (!neons.length) {
-    window.__addHighwayLook = addHighwayLook;
-    return;
-  }
-  const neonMesh = new S.THREE.InstancedMesh(new S.THREE.BoxGeometry(1, 1, 1), neonMat, neons.length);
-  neonMesh.frustumCulled = false;
-  neonMesh.instanceColor = new S.THREE.InstancedBufferAttribute(new Float32Array(neons.length * 3), 3);
-  neons.forEach((it, i) => {
-    dummy.position.set(it.x, it.y, it.z);
-    dummy.rotation.set(0, it.yaw, 0);
-    dummy.scale.set(0.1, 0.16, it.len);
-    dummy.updateMatrix();
-    neonMesh.setMatrixAt(i, dummy.matrix);
-    neonMesh.setColorAt(i, new S.THREE.Color(it.mag ? 0xff2a6d : 0x39f3ff));
-  });
-  neonMesh.userData.planRoad = 'mark';
-  hwGroup.add(neonMesh);
-  function ramp(from, out) {
-    const steps = 9;
-    const pts = [];
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const p = {
-        x: from.x + out.x * t * 14,
-        z: from.z + out.z * t * 14,
-        y: from.y * (1 - t) + 0.12,
-      };
-      if (window.__footBlocked && window.__footBlocked(p.x, p.z)) return;
-      pts.push(p);
-    }
-    if (pts.length < 2) return;
-    const mesh = new S.THREE.Mesh(S.roadRibbon(pts, 2.4, (p) => p.y), deckMat);
-    mesh.userData.planRoad = 'road';
-    hwGroup.add(mesh);
-    pts.forEach((p, i) => { if (i % 2 === 0) S.box(0.45, Math.max(0.4, p.y), 0.45, S.M(0x232833), p.x, p.y / 2, p.z, hwGroup); });
-  }
-  runs.forEach(run => {
-    if (run.length < 6) return;
-    ramp(run[2], { x: -0.7, z: 0.4 });
-    ramp(run[run.length - 3], { x: 0.75, z: 0.35 });
-  });
-  window.__addHighwayLook = addHighwayLook;
-  }
-  const route = hw.map(p => ({ x: p.x, y: p.y + 0.08, z: p.z }));
-  for (let i = 0; i < 0; i++) {
-    const g = new S.THREE.Group();
-    const body = new S.THREE.Mesh(new S.THREE.BoxGeometry(1.8, 0.5, 4.0), S.M(i % 2 ? 0x241820 : 0x142028, { metalness: 0.66, roughness: 0.3 }));
-    body.position.y = 0.55;
-    const cab = new S.THREE.Mesh(new S.THREE.BoxGeometry(1.5, 0.38, 1.6), S.M(0x0c1018, { roughness: 0.15, metalness: 0.2 }));
-    cab.position.set(0, 0.95, -0.15);
-    const lampMat = S.E(0xe8fbff, 3.2);
-    const tailMat = S.E(0xff2438, 2.8);
-    [-0.55, 0.55].forEach(x => {
-      const head = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.26, 0.12, 0.08), lampMat);
-      head.position.set(x, 0.48, 1.95);
-      const tail = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.32, 0.1, 0.06), tailMat);
-      tail.position.set(x, 0.46, -1.95);
-      g.add(head, tail);
-    });
-    const headLight = new S.THREE.PointLight(0xdff6ff, 14, 12, 2);
-    headLight.position.set(0, 0.55, 2.3);
-    const tailLight = new S.THREE.PointLight(0xff2438, 6, 7, 2);
-    tailLight.position.set(0, 0.5, -2.2);
-    g.add(body, cab, headLight, tailLight);
-    S.scene.add(g);
-    S.cars.push({ g, route, routeSpeed: 0.045 + i * 0.008, u: i / 4, yaw0: 0, hoverHeight: null, fly: false });
-  }
+  // Keep the old alignment for clearance diagnostics only. sealRoads builds the loop.
   window.__highway = hw;
   S.sealRoads();
   console.info('[district] road', lane.length, 'highway', hw.length);
@@ -1914,10 +1750,11 @@ S.dressCityFacades = function dressCityFacades(city) {
     if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
   });
+  const scanBudgetMs = 32;
   let meshI = 0, triI = 0;
   function stepFacades() {
     const t0 = performance.now();
-    while (meshI < meshes.length && performance.now() - t0 < 32) {
+    while (meshI < meshes.length && performance.now() - t0 < scanBudgetMs) {
       const mesh = meshes[meshI];
       if (/Roof|SideCap/.test(mesh.name || '')) { meshI++; triI = 0; continue; }
       const pos = mesh.geometry.attributes.position;
@@ -1933,7 +1770,7 @@ S.dressCityFacades = function dressCityFacades(city) {
   }
   function scanSamples(mesh, pos, index, count, stride, t0) {
     for (let i = triI; i + 2 < count; i += stride) {
-      if (performance.now() - t0 > 32) { triI = i; return; }
+      if (performance.now() - t0 > scanBudgetMs) { triI = i; return; }
       triI = i + stride;
       for (let k = 0; k < 3; k++) {
         const vi = index ? index.getX(i + k) : i + k;
@@ -2696,9 +2533,7 @@ S.avs = [];
 S.av(30, -40, 5, 0x00f0ff);
  // one far-left only
 
-// ---- plaza "steam" was default square Points sprites (pale grey pixels) — replaced with glitch holo columns ----
-S.steams = [];
- // kept empty; tick still safe
+// Plaza holograms
 S.glitchHolos = [];
 
 S.makeGlitchHolo(-17.5, 19.2, 0xff2a6d);
@@ -2708,13 +2543,6 @@ S.makeGlitchHolo(17.5, 19.2, 0x00f0ff);
 S.makeGlitchHolo(-5.5, 24.5, 0x00f0ff);
 
 S.makeGlitchHolo(9.0, 24.5, 0xff2a6d);
-
-
-// ---- hero events (original, not IP) ----
-S.heroes = [];
-
-// hero flyers disabled — trails were banding the frame
-S.nextHero = 12;
 
 
 // ---- cars ----

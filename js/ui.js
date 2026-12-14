@@ -2,7 +2,75 @@ import { S } from './scope.js';
 import { initZoom } from './zoom.js';
 
 
-S.openPanel = function openPanel(f, opts) {
+const NARROW_WIDTH = 720;
+const HUD_BOTTOM = 56;
+let projected;
+
+function placeLabel(label, x, y, anchor) {
+  const style = label.el.style;
+  if (style.display === 'none') style.display = '';
+  if (label.screenX === x && label.screenY === y && label.anchor === anchor) return;
+  label.screenX = x;
+  label.screenY = y;
+  label.anchor = anchor;
+  style.transform = `translate(${x}px,${y}px) translate(${anchor})`;
+}
+
+function hideLabel(label) {
+  if (label.el.style.display !== 'none') label.el.style.display = 'none';
+}
+
+function projectLabel(label, width, height) {
+  projected.project(S.camera);
+  const x = (projected.x * 0.5 + 0.5) * width;
+  const y = (-projected.y * 0.5 + 0.5) * height;
+  if (projected.z > 1 || x < 0 || x > width || y < HUD_BOTTOM || y > height - 30) {
+    hideLabel(label);
+  } else {
+    placeLabel(label, x, y, '-50%,-100%');
+  }
+}
+
+export function updateLabels() {
+  const width = innerWidth, height = innerHeight;
+  const zoomFloor = S.camFlyHold ? S.zoomFloor : null;
+  for (const label of S.labels) {
+    if (zoomFloor && label.floor && label.floor !== zoomFloor) {
+      hideLabel(label);
+      continue;
+    }
+    label.obj.getWorldPosition(projected);
+    projectLabel(label, width, height);
+  }
+
+  // Stack floor tags down from the HUD, pinned to the right on narrow screens.
+  const narrow = width < NARROW_WIDTH;
+  for (const tag of S.floorTags) {
+    const level = tag.f.lv;
+    projected.set(S.FW / 2 + 2, (level - 1) * S.FH + S.FH / 2, 0);
+    S.tower.localToWorld(projected).project(S.camera);
+    if (projected.z > 1) {
+      hideLabel(tag);
+      continue;
+    }
+    const minY = (narrow ? 96 : HUD_BOTTOM) + (S.TOPLV - level) * (narrow ? 30 : 34);
+    const y = Math.min(height - 50, Math.max(minY, (-projected.y * 0.5 + 0.5) * height));
+    const x = narrow ? width - 8 : Math.min((projected.x * 0.5 + 0.5) * width + 12, width - 280);
+    placeLabel(tag, x, y, narrow ? '-100%,-50%' : '0,-50%');
+  }
+
+  const hideSites = S.camFlyHold && S.controls.minDistance < 14;
+  for (const label of S.siteTags) {
+    if (hideSites) {
+      hideLabel(label);
+      continue;
+    }
+    label.getPos(projected);
+    projectLabel(label, width, height);
+  }
+}
+
+S.openPanel = function openPanel(f) {
   const rows = f.tasks.length ? f.tasks.map(t => `<li><span class="t">${t[0]}</span><span class="d">${t[1]}</span><span class="s ${t[2] === '完成' ? 'ok' : t[2] === '等緊' ? 'wait' : 'go'}">${t[2]}</span></li>`).join('')
     : `<li class="empty">${f.id === 'hall' ? '會議廳暫時冇會議進行中。' : S.isVac(f) ? '空置樓層。' : '閒置。'}</li>`;
   const agents = (S.labels || []).filter(l => l.floor === f);
@@ -42,13 +110,21 @@ export function initHud() {
 // ---- HUD / labels ----
 S.labelWrap = document.getElementById('labels');
 
-S.labels.forEach(l => { const d = document.createElement('div'); d.className = 'tag'; d.textContent = l.tag || l.text; d.onclick = () => S.openPanel(l.floor); S.labelWrap.appendChild(d); l.el = d; });
+projected = new S.THREE.Vector3();
+S.labels.forEach(l => {
+  const d = document.createElement('div');
+  d.className = 'tag';
+  d.textContent = l.tag || l.text;
+  S.labelWrap.appendChild(d);
+  l.el = d;
+});
 
 S.floorTags = S.FLOORS.map(f => {
   const d = document.createElement('div'); d.className = `ftag h-${S.hOf(f)}`;
   d.innerHTML = S.isVac(f) ? `<b>${f.lv}F</b><span class="dp">空置</span>${S.dot(f)}`
     : `<b>${f.lv}F</b><span class="dp">${S.esc(f.dept)}</span>${f.health ? `${S.dot(f)}<span class="hl">${S.esc(f.healthLabel || '')}</span>${f.usage ? `<span class="u">${S.esc(S.useTxt(f.usage))}</span>` : ''}` : ''}`;
-  d.onclick = () => S.openPanel(f); S.labelWrap.appendChild(d); return { f, el: d };
+  S.labelWrap.appendChild(d);
+  return { f, el: d };
 });
 
 
@@ -75,7 +151,7 @@ S.panel = document.getElementById('panel');
 S.syncHint = function syncHint() {
   const hint = document.getElementById('hint');
   if (!hint) return;
-  const coarse = matchMedia('(pointer: coarse)').matches || innerWidth < 720;
+  const coarse = matchMedia('(pointer: coarse)').matches || innerWidth < NARROW_WIDTH;
   hint.textContent = coarse
     ? '單指旋轉・雙指縮放・撳名可放大・返回 可返去'
     : '拖曳旋轉・滾輪縮放・撳名可放大・Esc / 返回 可返去';
@@ -87,7 +163,6 @@ S.focusY = null;
 window.openPanel = S.openPanel;
 
 S.ray = new S.THREE.Raycaster(), S.mouse = new S.THREE.Vector2();
- S.down;
 
 S.renderer.domElement.addEventListener('pointerdown', e => S.down = [e.clientX, e.clientY]);
 

@@ -456,7 +456,9 @@ S.floorMat = S.M(0x354860, { roughness: 0.58 });
  S.deskMat = S.M(0x3a5068, { metalness: 0.22 });
  S.chairMat = S.M(0x34485e);
 
-S.pickables = [], S.typers = [], S.labels = [];
+S.pickables = [];
+S.glassShells = [];
+S.labels = [];
 
 S.colors = [0xf2b84b, 0x4bb3f2, 0xe25c8a, 0x7bd36a, 0xb48cf2, 0x5fd3c4];
 
@@ -498,6 +500,7 @@ S.FLOORS.forEach((f, idx) => {
     if (f.id === 'hb') { shellMat.opacity = 0.16; shellMat.depthWrite = false; }
     const shell = new S.THREE.Mesh(new S.THREE.BoxGeometry(S.FW, S.FH - 0.35, S.FD), shellMat);
     shell.position.y = S.FH / 2 + 0.15; shell.userData.floor = f; g.add(shell); S.pickables.push(shell);
+    S.glassShells.push(shell);
   }
   S.addCityFacade(g, f);
   // mullions / curtain grid — the centre mullion stops for the lobby door
