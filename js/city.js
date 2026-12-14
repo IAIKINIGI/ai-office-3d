@@ -3,9 +3,11 @@ import './overlap-check.js';
 
 
 S.facadeMat = function facadeMat(tintIdx, rx, ry) {
-  const fac = S.texFacade.clone(); fac.needsUpdate = true;
+  const fac = S.texFacade.clone();
+  fac.needsUpdate = false;
   fac.wrapS = fac.wrapT = S.THREE.RepeatWrapping;
   fac.repeat.set(rx, ry); fac.offset.set(S.rng() * 2, S.rng() * 2);
+  S.whenTex(S.texFacade, () => { fac.image = S.texFacade.image; fac.needsUpdate = true; });
   // dark facade — texture only as crushed emissive windows, never a bright flat plane
   return new S.THREE.MeshStandardMaterial({
     color: 0x080a10,
@@ -1201,7 +1203,8 @@ S.buildAvenue = function buildAvenue() {
   const tile = S.texStreet.clone();
   tile.wrapS = tile.wrapT = S.THREE.RepeatWrapping;
   tile.repeat.set(6, 14);
-  tile.needsUpdate = true;
+  tile.needsUpdate = false;
+  S.whenTex(S.texStreet, () => { tile.image = S.texStreet.image; tile.needsUpdate = true; });
   S.gndMat.map = S.asphaltMap();
   S.gndMat.color.set(0xffffff);
   S.gndMat.needsUpdate = true;

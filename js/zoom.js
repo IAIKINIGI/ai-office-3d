@@ -67,6 +67,7 @@ S.flyBack = function flyBack() {
   if (S.camFlyTween && S.camFlyTween.returning) return;
   if (!S.camFlySaved || !S.camera || !S.controls) {
     S.camFlyHold = false;
+    S.zoomFloor = null;
     S.showBackBtn(false);
     return;
   }
@@ -112,6 +113,7 @@ S.stepCamFly = function stepCamFly() {
     if (tw.returning) {
       S.camFlyHold = false;
       S.camFlySaved = null;
+      S.zoomFloor = null;
       S.showBackBtn(false);
     }
   }
@@ -156,6 +158,7 @@ S.frameAgent = function frameAgent(label) {
     cam.y += 1.05;
   }
   S.focusY = chest.y;
+  S.zoomFloor = label.floor || null;
   const inspect = label.floor && label.floor.id === 'hb' ? 'hb'
     : (label.floor && label.floor.id === 'exec' ? 'ceo' : null);
   S.flyTo({ pos: cam, tgt, minDistance: 2.6, duration: 1.0, inspect, title: label.text });
@@ -164,6 +167,7 @@ S.frameAgent = function frameAgent(label) {
 
 S.frameFloor = function frameFloor(f) {
   if (!f) return;
+  S.zoomFloor = f;
   if (f.id === 'hb' && S.HB_POS && S.HB_TGT) {
     S.flyTo({ pos: S.HB_POS.clone(), tgt: S.HB_TGT.clone(), minDistance: 5, duration: 1.0, inspect: 'hb', title: f.lv + 'F' });
     S.openPanel(f, { fromZoom: true });
@@ -188,6 +192,7 @@ S.frameFloor = function frameFloor(f) {
 };
 
 S.frameBuilding = function frameBuilding(id) {
+  S.zoomFloor = null;
   if (id === 'htower') {
     const x = S.TOWER_X || 0, z = S.TOWER_Z || 0;
     const midY = S.TGT_Y != null ? S.TGT_Y : ((S.ROOF_Y || 26) * 0.45);

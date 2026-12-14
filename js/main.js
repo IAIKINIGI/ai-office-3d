@@ -280,37 +280,52 @@ S.tick = function tick() {
     if (!flyBusy && !(S.ceoBlend > 0.004 && !S.userTook) && !S.hbInspect && S.hbBlend <= 0.004 && S.focusY != null) S.controls.target.y += (S.focusY - S.controls.target.y) * 0.06;
     S.controls.update();
   }
+  if (S.clampInteriorCamera) S.clampInteriorCamera();
+  if (S.tuneCloseView) S.tuneCloseView();
   if (!window.__neonReady) window.__neonReady = S.commitNeon();
   if (!window.__PAUSE_LIFE) S.stepLife(window.__SIM_DT > 0 ? window.__SIM_DT : dt);
   S.updateScreens(dt);
 
   // project labels — keep floor tags clear of top HUD (y > 90)
+  const zoomFloor = S.camFlyHold ? S.zoomFloor : null;
   S.labels.forEach(l => {
     l.obj.getWorldPosition(S.v); S.v.project(S.camera);
     const x = (S.v.x * 0.5 + 0.5) * innerWidth, y = (-S.v.y * 0.5 + 0.5) * innerHeight;
+    const offFloor = zoomFloor && l.floor && l.floor !== zoomFloor;
     l.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
-    l.el.style.display = S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
+    l.el.style.display = offFloor || S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
   });
+  const narrow = innerWidth < 720;
   S.floorTags.forEach(({ f, el }, i) => {
     S.v.set(S.FW / 2 + 2, (f.lv - 1) * S.FH + S.FH / 2, 0); S.tower.localToWorld(S.v); S.v.project(S.camera);
     let x = (S.v.x * 0.5 + 0.5) * innerWidth + 12;
     let y = (-S.v.y * 0.5 + 0.5) * innerHeight;
     // keep clear of top HUD bar (~80px) and stack from top floor downward with min gap
-    const minY = 56 + (S.TOPLV - f.lv) * 34;
+    const minY = (narrow ? 96 : 56) + (S.TOPLV - f.lv) * (narrow ? 30 : 34);
     if (y < minY) y = minY;
     if (y > innerHeight - 50) y = innerHeight - 50;
-    el.style.transform = `translate(${Math.min(x, innerWidth - 280)}px,${y}px) translate(0,-50%)`;
+    if (narrow) el.style.transform = `translate(${innerWidth - 8}px,${y}px) translate(-100%,-50%)`;
+    else el.style.transform = `translate(${Math.min(x, innerWidth - 280)}px,${y}px) translate(0,-50%)`;
     el.style.display = S.v.z > 1 ? 'none' : '';
   });
+  const hideSites = !!(S.camFlyHold && S.controls && S.controls.minDistance < 14);
   if (S.siteTags) S.siteTags.forEach(l => {
     l.getPos(S.v); S.v.project(S.camera);
     const x = (S.v.x * 0.5 + 0.5) * innerWidth, y = (-S.v.y * 0.5 + 0.5) * innerHeight;
     l.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
-    l.el.style.display = S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
+    l.el.style.display = hideSites || S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
   });
 
   S.observeQuality(t, frameMs);
   S.composer.render();
+  if (!S.bootHid) {
+    S.bootHid = true;
+    const boot = document.getElementById('boot');
+    if (boot) {
+      boot.classList.add('hide');
+      setTimeout(() => boot.remove(), 480);
+    }
+  }
   requestAnimationFrame(tick);
 }
 
@@ -354,6 +369,11 @@ S.controls.enableDamping = true;
 S.controls.minDistance = 22;
  S.controls.maxDistance = 200;
  S.controls.enabled = false;
+if (matchMedia('(pointer: coarse)').matches) {
+  S.controls.rotateSpeed = 0.7;
+  S.controls.zoomSpeed = 0.85;
+  S.controls.enablePan = false;
+}
 
 S.userTook = false;
 
@@ -396,7 +416,7 @@ window.__LAYER_HB = S.LAYER_HB;
 S.scene.add(new S.THREE.HemisphereLight(0x4a6cff, 0x0a0614, 0.32));
 
 // Cool fill for floor interiors only. Layer 2 keeps it off the street and the megatowers.
-S.roomFill = new S.THREE.AmbientLight(0xd5dce8, 1.05);
+S.roomFill = new S.THREE.AmbientLight(0xece8e0, 0.55);
 
 S.roomFill.layers.set(S.LAYER_ROOM);
 
@@ -404,7 +424,7 @@ S.scene.add(S.roomFill);
 
 // Cheap 3F-only fill. Camera enables LAYER_HB when inspecting or near 3F
 // so we never turn on the other floors' LAYER_ROOM point lights.
-S.hbFill = new S.THREE.AmbientLight(0xdce6f4, 1.4);
+S.hbFill = new S.THREE.AmbientLight(0xf3f0e8, 0.62);
 S.hbFill.layers.set(S.LAYER_HB);
 S.scene.add(S.hbFill);
 
@@ -418,6 +438,66 @@ S.cameraNearHb = function cameraNearHb() {
   return S.camera.position.distanceTo(S.HB_TGT) < 18;
 };
 
+// Keep a close camera out of the floor slab and the ceiling ledge.
+// Overview shots sit outside the footprint, so the wide framing is unchanged.
+S._clampLocal = new S.THREE.Vector3();
+S.clampInteriorCamera = function clampInteriorCamera() {
+  if (!S.tower || !S.camera || window.__LOCK_CAM) return;
+  const local = S.tower.worldToLocal(S._clampLocal.copy(S.camera.position));
+  const hx = (S.FW || 22) / 2 - 0.6;
+  const hz = (S.FD || 14) / 2 - 0.6;
+  if (Math.abs(local.x) > hx || Math.abs(local.z) > hz) return;
+  const fh = S.FH || 4.2;
+  const lv = Math.floor(local.y / fh);
+  if (lv < 0 || lv >= (S.TOPLV || 6)) return;
+  const base = lv * fh;
+  const minY = base + 0.62;
+  const maxY = base + fh - 0.62;
+  if (local.y >= minY && local.y <= maxY) return;
+  local.y = Math.min(maxY, Math.max(minY, local.y));
+  S.camera.position.copy(S.tower.localToWorld(local));
+};
+
+S._closeNow = false;
+S.tuneCloseView = function tuneCloseView() {
+  if (!S.camera) return;
+  const p = S.camera.position;
+  const dx = p.x - (S.TOWER_X || 0);
+  const dz = p.z - (S.TOWER_Z || 0);
+  const nearTower = Math.hypot(dx, dz) < 26 && p.y < ((S.ROOF_Y || 32) + 12);
+  const close = !!(S.camFlyHold || S.hbInspect || S.ceoInspect || nearTower);
+  if (close) S.camera.layers.enable(S.LAYER_ROOM);
+  else S.camera.layers.disable(S.LAYER_ROOM);
+  if (S.bloomPass) {
+    const want = (S.hbInspect || S.camFlyInspect === 'hb' || S.hbBlend > 0.2) ? 0.05 : 0.14;
+    S.bloomPass.strength += (want - S.bloomPass.strength) * 0.18;
+  }
+  // Outside floor zooms look through a solid glass box. Hide that box so the
+  // room reads; the street view puts it back. 3F is already inside the box.
+  if (S.tower && !S._glassShells) {
+    S._glassShells = [];
+    S.tower.traverse(o => {
+      if (!o.isMesh || !o.geometry || !o.geometry.parameters || !o.userData || !o.userData.floor) return;
+      const p = o.geometry.parameters;
+      if (p.width > 18 && p.depth > 10 && p.height > 3) S._glassShells.push(o);
+    });
+  }
+  if (S._glassShells) {
+    const cutId = (S.camFlyHold && S.zoomFloor && S.zoomFloor.id !== 'hb') ? S.zoomFloor.id : null;
+    S._glassShells.forEach(o => {
+      if (o.userData._shellOn == null) o.userData._shellOn = o.visible;
+      o.visible = (cutId && o.userData.floor && o.userData.floor.id === cutId) ? false : o.userData._shellOn;
+    });
+  }
+  const near = close ? 0.06 : 0.1;
+  const far = close ? 900 : 1600;
+  if (Math.abs(S.camera.near - near) > 1e-4 || Math.abs(S.camera.far - far) > 1) {
+    S.camera.near = near;
+    S.camera.far = far;
+    S.camera.updateProjectionMatrix();
+  }
+};
+
 S.moon = new S.THREE.DirectionalLight(0x6a7ab8, 0.4);
 
 S.moon.position.set(-40, 70, 20);
@@ -428,11 +508,11 @@ Object.assign(S.moon.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60
 
 S.scene.add(S.moon);
 
-S.rimM = new S.THREE.DirectionalLight(0xff2a6d, 0.35);
+S.rimM = new S.THREE.DirectionalLight(0xff2a6d, 0.16);
  S.rimM.position.set(40, 20, -30);
  S.scene.add(S.rimM);
 
-S.rimC = new S.THREE.DirectionalLight(0x00f0ff, 0.3);
+S.rimC = new S.THREE.DirectionalLight(0x00f0ff, 0.2);
  S.rimC.position.set(-25, 15, 40);
  S.scene.add(S.rimC);
 
@@ -475,7 +555,7 @@ S.composer = new S.EffectComposer(S.renderer);
 
 S.composer.addPass(new S.RenderPass(S.scene, S.camera));
 
-S.bloomPass = new S.UnrealBloomPass(new S.THREE.Vector2(innerWidth, innerHeight), 0.16, 0.3, 0.92);
+S.bloomPass = new S.UnrealBloomPass(new S.THREE.Vector2(innerWidth, innerHeight), 0.14, 0.28, 0.94);
 
 window.__bloom = S.bloomPass;
 
@@ -486,7 +566,7 @@ S.composer.addPass(new S.OutputPass());
 // Quality: local lights are isolated on every tier (that is the real fix).
 // Auto steps down only after measured frame time stays above budget.
 S.Q_TIERS = [
-  { label: '高畫質', dpr: 1.75, shadow: true, map: 2048, soft: true, bloom: 1, coat: 1 },
+  { label: '高畫質', dpr: 1.5, shadow: true, map: 1024, soft: true, bloom: 0.5, coat: 1 },
   { label: '均衡', dpr: 1.25, shadow: true, map: 1024, soft: false, bloom: 0.55, coat: 0.45 },
   { label: '流暢', dpr: 1, shadow: true, map: 512, soft: false, bloom: 0.4, coat: 0 },
   { label: '流暢', dpr: 0.8, shadow: false, map: 256, soft: false, bloom: 0.35, coat: 0 },
