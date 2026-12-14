@@ -272,9 +272,15 @@ S.B = function B(hex) {
 }
 
 
-S.prop = function prop(w, h, d, mat, x, y, z, parent) {
-  const m = S.box(w, h, d, mat, x, y, z, parent);
-  m.castShadow = m.receiveShadow = false;
+// Office props live with the tower. Only transforms and materials vary between
+// equal-sized pieces (keyboard keys, server lights, lift doors, etc.).
+const propBoxes = new Map();
+S.prop = function prop(w, h, d, mat, x, y, z, parent = S.scene) {
+  const key = `${w},${h},${d}`;
+  if (!propBoxes.has(key)) propBoxes.set(key, new S.THREE.BoxGeometry(w, h, d));
+  const m = new S.THREE.Mesh(propBoxes.get(key), mat);
+  m.position.set(x, y, z);
+  parent.add(m);
   return m;
 }
 
