@@ -6,7 +6,9 @@ import { S } from './scope.js';
 
 function tube(len, axis, color, x, y, z, parent) {
   const geo = new S.THREE.CylinderGeometry(0.03, 0.03, len, 8);
-  const m = new S.THREE.Mesh(geo, S.E(color, 2.4));
+  // Tone-mapped so a close camera does not bloom the tube into a white slab.
+  const mat = new S.THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.7, roughness: 0.4, metalness: 0 });
+  const m = new S.THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   if (axis === 'x') m.rotation.z = Math.PI / 2;
   if (axis === 'z') m.rotation.x = Math.PI / 2;

@@ -72,6 +72,15 @@ S.btns = document.getElementById('btns');
 if (S.btns) S.btns.innerHTML = '';
 
 S.panel = document.getElementById('panel');
+S.syncHint = function syncHint() {
+  const hint = document.getElementById('hint');
+  if (!hint) return;
+  const coarse = matchMedia('(pointer: coarse)').matches || innerWidth < 720;
+  hint.textContent = coarse
+    ? '單指旋轉・雙指縮放・撳名可放大・返回 可返去'
+    : '拖曳旋轉・滾輪縮放・撳名可放大・Esc / 返回 可返去';
+};
+S.syncHint();
 
 S.focusY = null;
 
@@ -99,6 +108,7 @@ S.renderer.domElement.addEventListener('pointerup', e => {
 addEventListener('resize', () => {
   S.camera.aspect = innerWidth / innerHeight; S.camera.updateProjectionMatrix();
   S.applyQuality();
+  if (S.syncHint) S.syncHint();
 });
 
 initZoom();

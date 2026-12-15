@@ -31,8 +31,19 @@ S.applyFloorRoster = function applyFloorRoster(floors) {
 }
 
 
+S.whenTex = function whenTex(tex, fn) {
+  if (tex.image && tex.image.width > 0) { fn(tex); return; }
+  if (!tex.userData._wait) tex.userData._wait = [];
+  tex.userData._wait.push(fn);
+};
+
 S.loadTex = function loadTex(uri, { repeat, wrap, colorSpace = S.THREE.SRGBColorSpace, anisotropy = 4 } = {}) {
-  const t = S.loader.load(uri);
+  const t = S.loader.load(uri, () => {
+    const crops = t.userData && t.userData._crops;
+    if (crops) crops.forEach(c => { c.image = t.image; c.needsUpdate = true; });
+    const wait = t.userData && t.userData._wait;
+    if (wait) wait.forEach(fn => fn(t));
+  });
   t.colorSpace = colorSpace;
   t.anisotropy = anisotropy;
   if (wrap) { t.wrapS = t.wrapT = S.THREE.RepeatWrapping; }
@@ -47,8 +58,20 @@ S.cropSheet = function cropSheet(sheet, u0, v0, u1, v1) {
   const t = sheet.clone();
   t.repeat.set(u1 - u0, v1 - v0);
   t.offset.set(u0, v0);
-  t.needsUpdate = true;
   t.colorSpace = S.THREE.SRGBColorSpace;
+  // The source image arrives async. Cloning early copies a null image, and
+  // needsUpdate then warns (and the crop stays blank) every upload.
+  t.needsUpdate = false;
+  const sync = () => {
+    if (!sheet.image || !(sheet.image.width > 0)) return false;
+    t.image = sheet.image;
+    t.needsUpdate = true;
+    return true;
+  };
+  if (!sync()) {
+    if (!sheet.userData._crops) sheet.userData._crops = [];
+    sheet.userData._crops.push(t);
+  }
   return t;
 }
 
@@ -130,8 +153,9 @@ S.renderer.setSize(innerWidth, innerHeight);
 S.renderer.shadowMap.enabled = true;
  S.renderer.shadowMap.type = S.THREE.PCFSoftShadowMap;
 
-S.renderer.toneMapping = S.THREE.ACESFilmicToneMapping;
- S.renderer.toneMappingExposure = 1.0;
+// AgX keeps neon saturated without the ACES magenta push on dark cloth.
+S.renderer.toneMapping = S.THREE.AgXToneMapping;
+ S.renderer.toneMappingExposure = 1.02;
 
 S.renderer.outputColorSpace = S.THREE.SRGBColorSpace;
 

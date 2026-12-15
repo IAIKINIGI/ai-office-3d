@@ -479,6 +479,9 @@ S.shellMat.color.set(0x101820);
 S.shellMat.opacity = 0.32;
 
 S.shellMat.roughness = 0.2;
+// Outward faces only. The shell is a solid box; DoubleSide drew the inner
+// ceiling and walls into a close camera and clipped them into white/pink slabs.
+S.shellMat.side = S.THREE.FrontSide;
 
 S.FLOORS.forEach((f, idx) => {
   const h = S.hOf(f);
@@ -524,14 +527,22 @@ S.FLOORS.forEach((f, idx) => {
   }
   const coolCols = [0x00f0ff, 0x39ff14, 0xff2a6d, 0x7fe3ff, 0xfcee0a, 0xff5fa2];
   const cc = f.id === 'exec' ? 0xfcee0a : coolCols[idx % coolCols.length];
-  const lamp = new S.THREE.MeshStandardMaterial({ color: 0x050810, emissive: cc, emissiveIntensity: h === 'vacant' ? 0.05 : 0.55, toneMapped: false });
+  const lampCol = f.id === 'hb' ? 0xf3efe6 : cc;
+  const lamp = new S.THREE.MeshStandardMaterial({ color: 0x050810, emissive: lampCol, emissiveIntensity: h === 'vacant' ? 0.05 : (f.id === 'hb' ? 0.4 : 0.55), toneMapped: f.id !== 'hb' });
   for (const lx of [-7, -2.5, 2.5, 7]) S.box(2.8, 0.05, 0.3, lamp, lx, S.FH - 0.12, 0, g);
   // interior warm fill so staff/desks read through glass
-  const pl = new S.THREE.PointLight(cc, (f.id === 'exec' ? 14 : 9) * (h === 'vacant' ? 0.05 : 1), 18, 1.7); pl.position.set(0, 2.0, 1); pl.layers.set(S.LAYER_ROOM); g.add(pl);
-  const fill = new S.THREE.PointLight(0xffe8c8, (f.id === 'exec' ? 9 : 5.5) * (h === 'vacant' ? 0.05 : 1), 14, 1.9); fill.position.set(0, 1.4, -2); fill.layers.set(S.LAYER_ROOM); g.add(fill);
-  // ceiling cove light strip readable through glass
-  S.box(S.FW - 2, 0.06, 0.2, S.E(cc, h === 'vacant' ? 0.2 : 1.6), 0, S.FH - 0.25, -S.FD / 2 + 1.2, g);
-  if (f.id === 'exec') { const gl = new S.THREE.PointLight(0xfcee0a, 14, 16, 1.4); gl.position.set(-4, 2.2, -1); gl.layers.set(S.LAYER_ROOM); g.add(gl); }
+  // Neutral practicals. The coloured cove above stays the night accent;
+  // a magenta point light here was washing dark jackets pink.
+  const roomI = (f.id === 'hb' ? 2.4 : f.id === 'exec' ? 7.5 : 6.5) * (h === 'vacant' ? 0.05 : 1);
+  const pl = new S.THREE.PointLight(0xf4f0e8, roomI, 14, 2); pl.position.set(0, 2.05, 0.4); pl.layers.set(S.LAYER_ROOM); g.add(pl);
+  const fill = new S.THREE.PointLight(0xfff4e4, (f.id === 'exec' ? 5.5 : 4.2) * (h === 'vacant' ? 0.05 : 1), 12, 2); fill.position.set(0, 1.45, -1.6); fill.layers.set(S.LAYER_ROOM); g.add(fill);
+  // ceiling cove light strip readable through glass.
+  // 3F's strip is tone-mapped: unmapped magenta bloomed into a band in close shots.
+  const coveMat = f.id === 'hb'
+    ? new S.THREE.MeshStandardMaterial({ color: cc, emissive: cc, emissiveIntensity: h === 'vacant' ? 0.15 : 1.05, roughness: 0.5 })
+    : S.E(cc, h === 'vacant' ? 0.2 : 1.6);
+  S.box(S.FW - 2, 0.06, 0.2, coveMat, 0, S.FH - 0.25, -S.FD / 2 + 1.2, g);
+  if (f.id === 'exec') { const gl = new S.THREE.PointLight(0xffe6b0, 6, 12, 1.6); gl.position.set(-4, 2.2, -1); gl.layers.set(S.LAYER_ROOM); g.add(gl); }
   // 3F 訂車部 only (ported from PR #12). The shared floor lights above sit on
   // the room layer, which the street camera never renders, so Hailey read
   // almost black. These stay on the camera layer with a short range that dies
@@ -546,18 +557,17 @@ S.FLOORS.forEach((f, idx) => {
     };
     // Warm key in front of each desk. The range is widened a little to also
     // cover the aisle, replacing PR #12's separate aisle key.
-    bookLight(0xfff1e2, 14, 4.6, -5.4, 1.65, -1.7);
-    bookLight(0xfff1e2, 14, 4.6, 5.4, 1.65, -1.7);
-    // One cooler fill from the room side so a turned face is not a silhouette
-    // (replaces PR #12's three fills).
-    bookLight(0xc5d0e8, 7, 6.0, 0, 1.6, 1.4);
-    // Short cyan and magenta rims. An edge on the hair and jacket, not a wash.
-    bookLight(0x3adfff, 8, 2.05, -6.6, 1.75, 0.35);
-    bookLight(0xff4b88, 7, 2.05, 6.6, 1.75, 0.35);
-    // Modest hall fill so the new furniture reads from the street and
-    // from the 3F inspect camera. Range still dies inside this storey.
-    // Camera-layer lights: 31 -> 32.
-    bookLight(0xd8e4f4, 9, 10, 0, 1.75, 0.2);
+    bookLight(0xfff1e0, 11, 4.2, -5.4, 1.65, -1.7);
+    bookLight(0xfff1e0, 11, 4.2, 5.4, 1.65, -1.7);
+    // Neutral fill from the aisle. A cool fill plus the old magenta rim
+    // turned a dark jacket pink and blew the floor out to pale blue.
+    bookLight(0xf6f3ec, 5, 5.2, 0, 1.7, 1.2);
+    // Short practicals at the window line. Cyan stays a hair edge, not a wash.
+    bookLight(0xc8f4ff, 2.2, 1.45, -6.6, 1.75, 0.35);
+    bookLight(0xffe8d4, 2.2, 1.45, 6.6, 1.75, 0.35);
+    // Hall fill so furniture reads from the street and the 3F camera.
+    // Range still dies inside this storey.
+    bookLight(0xf7f4ee, 6, 8, 0, 2.1, 0.15);
   }
 
   const c = S.colors[idx % S.colors.length];
