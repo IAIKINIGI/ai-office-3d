@@ -1,13 +1,12 @@
 import { S } from './scope.js';
+import { loadJson } from './shared.js';
 import './overlap-check.js';
+import { renderCityPlan } from './city-plan.js';
 
 
 S.facadeMat = function facadeMat(tintIdx, rx, ry) {
-  const fac = S.texFacade.clone();
-  fac.needsUpdate = false;
-  fac.wrapS = fac.wrapT = S.THREE.RepeatWrapping;
+  const fac = S.textureView(S.texFacade);
   fac.repeat.set(rx, ry); fac.offset.set(S.rng() * 2, S.rng() * 2);
-  S.whenTex(S.texFacade, () => { fac.image = S.texFacade.image; fac.needsUpdate = true; });
   // dark facade — texture only as crushed emissive windows, never a bright flat plane
   return new S.THREE.MeshStandardMaterial({
     color: 0x080a10,
@@ -203,18 +202,6 @@ S.makeGlitchHolo = function makeGlitchHolo(x, z, accentHex) {
 }
 
 
-S.makeHero = function makeHero() {
-  const g = new S.THREE.Group();
-  // dark silhouette flyer
-  S.box(0.4, 1.2, 0.35, S.M(0x0a0a12), 0, 0, 0, g);
-  S.box(0.35, 0.35, 0.35, S.M(0x1a1520), 0, 0.85, 0, g);
-  const trail = new S.THREE.Mesh(new S.THREE.PlaneGeometry(6, 0.25), new S.THREE.MeshBasicMaterial({ color: 0xff2a6d, transparent: true, opacity: 0.7, blending: S.THREE.AdditiveBlending, depthWrite: false, side: S.THREE.DoubleSide, toneMapped: false }));
-  trail.position.set(0, -0.4, 0); trail.rotation.z = Math.PI / 2; g.add(trail);
-  g.visible = false; S.scene.add(g);
-  S.heroes.push({ g, active: false, t0: 0, kind: 'fly' });
-}
-
-
 S.car = function car(color, lane, speed, x, hover = false) {
   const g = new S.THREE.Group();
   // wedge sports body — always dark gunmetal; `color` is neon accent only
@@ -260,13 +247,16 @@ S.car = function car(color, lane, speed, x, hover = false) {
 }
 
 
-S.pointOnLoop = function pointOnLoop(pts, u) {
+S.pointOnLoop = function pointOnLoop(pts, u, out = {}) {
   const n = pts.length;
   const f = (((u % 1) + 1) % 1) * n;
   const i = Math.floor(f) % n;
   const t = f - Math.floor(f);
   const a = pts[i], b = pts[(i + 1) % n];
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+  out.x = a.x + (b.x - a.x) * t;
+  out.y = a.y + (b.y - a.y) * t;
+  out.z = a.z + (b.z - a.z) * t;
+  return out;
 }
 
 
@@ -777,34 +767,21 @@ S.loadHovercars = function loadHovercars() {
 }
 
 
-S.loadDinerVariant = function loadDinerVariant(name) {
-  if (!S.dinerVariantCache[name]) {
-    S.dinerVariantCache[name] = new Promise((resolve, reject) => {
-      S.gltfLoader.load('assets/signs/cyberpunk-diner-sign-' + name + '.glb', gltf => resolve(gltf.scene), undefined, reject);
-    });
-  }
-  return S.dinerVariantCache[name];
-}
-
-
-S.loadDinerText = function loadDinerText(file) {
-  if (!S.dinerTextCache[file]) {
-    S.dinerTextCache[file] = new Promise((resolve, reject) => {
-      new S.THREE.TextureLoader().load('assets/signs/texts/' + file, tex => {
-        tex.flipY = false;
-        tex.colorSpace = S.THREE.SRGBColorSpace;
-        tex.needsUpdate = true;
-        resolve(tex);
-      }, undefined, reject);
-    });
-  }
-  return S.dinerTextCache[file];
-}
-
-
-S.placeDinerSign = function placeDinerSign(spec) {
-  return Promise.all([S.loadDinerVariant(spec.variant), S.loadDinerText(spec.text)]).then(([src, tex]) => {
-    const sign = src.clone(true);
+async function loadDinerSigns() {
+  // Two signs use the same ramen model. Only keep the cache during placement.
+  const variants = new Map();
+  const signs = await Promise.all(S.DINER_SIGNS.map(async spec => {
+    if (!variants.has(spec.variant)) {
+      variants.set(spec.variant, S.gltfLoader.loadAsync(`assets/signs/cyberpunk-diner-sign-${spec.variant}.glb`));
+    }
+    const [gltf, tex] = await Promise.all([
+      variants.get(spec.variant),
+      S.loader.loadAsync(`assets/signs/texts/${spec.text}`),
+    ]);
+    tex.flipY = false;
+    tex.colorSpace = S.THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    const sign = gltf.scene.clone(true);
     sign.scale.setScalar(S.SIGN_SCALE);
     sign.position.set(spec.x, spec.y, spec.z);
     sign.rotation.y = spec.yaw;
@@ -837,22 +814,13 @@ S.placeDinerSign = function placeDinerSign(spec) {
     }
     S.scene.add(sign);
     return sign;
-  });
+  }));
+  window.__dinerSigns = signs;
+  console.info('[signs]', signs.length);
 }
 
 
-S.whenCityReady = function whenCityReady() {
-  if (window.__city) return Promise.resolve();
-  return new Promise(resolve => {
-    const timer = setInterval(() => {
-      if (!window.__city) return;
-      clearInterval(timer);
-      resolve();
-    }, 80);
-  });
-}
-
-
+const walkPoint = {}, walkAhead = {};
 S.updateStreetGirls = function updateStreetGirls(dt) {
   if (window.__sidewalkLoop && S.streetGirls[0] && S.streetGirls[0].route !== window.__sidewalkLoop) {
     const route = window.__sidewalkLoop;
@@ -868,8 +836,8 @@ S.updateStreetGirls = function updateStreetGirls(dt) {
   for (const g of S.streetGirls) {
     if (!g.route || g.route.length < 2) continue;
     g.u = (g.u + dt * g.mps / g.len) % 1;
-    const p = S.pointOnLoop(g.route, g.u);
-    const n = S.pointOnLoop(g.route, g.u + 0.01);
+    const p = S.pointOnLoop(g.route, g.u, walkPoint);
+    const n = S.pointOnLoop(g.route, g.u + 0.01, walkAhead);
     g.root.position.set(p.x, g.lift || 0, p.z);
     const dx = n.x - p.x, dz = n.z - p.z;
     if (dx * dx + dz * dz > 1e-6) g.root.rotation.y = Math.atan2(dx, dz);
@@ -1200,11 +1168,6 @@ S.pavingMap = function pavingMap() {
 
 S.buildAvenue = function buildAvenue() {
   const z0 = 52, z1 = 106, zc = (z0 + z1) / 2, len = z1 - z0;
-  const tile = S.texStreet.clone();
-  tile.wrapS = tile.wrapT = S.THREE.RepeatWrapping;
-  tile.repeat.set(6, 14);
-  tile.needsUpdate = false;
-  S.whenTex(S.texStreet, () => { tile.image = S.texStreet.image; tile.needsUpdate = true; });
   S.gndMat.map = S.asphaltMap();
   S.gndMat.color.set(0xffffff);
   S.gndMat.needsUpdate = true;
@@ -1414,163 +1377,7 @@ S.buildDistrict = function buildDistrict(lane) {
     const r = 56;
     hw.push({ x: Math.cos(a) * r, z: Math.sin(a) * r - 10, y: 8.4 });
   }
-  // The old north flyover is not built. The orange loop replaces it in sealRoads.
-  function addHighwayLook(runs) {
-  if (window.__hwGroup) S.scene.remove(window.__hwGroup);
-  const hwGroup = new S.THREE.Group();
-  hwGroup.name = 'highway';
-  window.__hwGroup = hwGroup;
-  S.scene.add(hwGroup);
-  const deckMat = new S.THREE.MeshStandardMaterial({ color: 0x3a414c, roughness: 0.9, metalness: 0.06, side: S.THREE.DoubleSide });
-  const railMat = new S.THREE.MeshStandardMaterial({ color: 0x8b95a6, metalness: 0.35, roughness: 0.55 });
-  const pillarMat = new S.THREE.MeshStandardMaterial({ color: 0x9aa4b4, metalness: 0.25, roughness: 0.6 });
-  runs.forEach(run => {
-    if (run.length < 2) return;
-    const deck = new S.THREE.Mesh(S.roadRibbon(run, 4.6, (p) => p.y), deckMat);
-    deck.userData.planRoad = 'road';
-    hwGroup.add(deck);
-  });
-  const hwDash = [];
-  const posts = [];
-  const barriers = [];
-  const neons = [];
-  let hwPillarN = 0;
-  runs.forEach(run => {
-    run.forEach((p, i) => {
-      const n = run[Math.min(run.length - 1, i + 1)];
-      const prev = run[Math.max(0, i - 1)];
-      let x = n.x - prev.x, z = n.z - prev.z;
-      const l = Math.hypot(x, z) || 1;
-      const tx = x / l, tz = z / l, px = -tz, pz = tx;
-      const yaw = Math.atan2(tx, tz);
-      if (i % 2 === 0) {
-        for (const off of [-1.7, 0, 1.7]) hwDash.push({ x: p.x + px * off, z: p.z + pz * off, y: p.y + 0.1, yaw });
-      }
-      if (i < run.length - 1) {
-        const dx = n.x - p.x, dz = n.z - p.z;
-        const seg = Math.hypot(dx, dz) || 1;
-        const mx = (p.x + n.x) / 2, mz = (p.z + n.z) / 2, my = (p.y + n.y) / 2;
-        const syaw = Math.atan2(dx / seg, dz / seg);
-        const spx = -dz / seg, spz = dx / seg;
-        for (const side of [-1, 1]) {
-          barriers.push({ x: mx + spx * 4.5 * side, y: my + 0.48, z: mz + spz * 4.5 * side, yaw: syaw, len: seg + 0.15 });
-          neons.push({ x: mx + spx * 4.68 * side, y: my + 0.98, z: mz + spz * 4.68 * side, yaw: syaw, len: seg + 0.05, mag: side > 0 });
-        }
-      }
-      if (i % 2 === 0) {
-        posts.push({ x: p.x + px * 4.5, y: p.y + 0.48, z: p.z + pz * 4.5 });
-        posts.push({ x: p.x - px * 4.5, y: p.y + 0.48, z: p.z - pz * 4.5 });
-      }
-      if (i % 4 !== 0) return;
-      const pillar = S.box(1.15, p.y, 1.15, pillarMat, p.x, p.y / 2, p.z, hwGroup);
-      pillar.userData.planRoad = 'road';
-      const cap = S.box(1.5, 0.18, 1.5, railMat, p.x, p.y - 0.08, p.z, hwGroup);
-      cap.userData.planRoad = 'road';
-      const sx = p.x + px * 4.0, sz = p.z + pz * 4.0;
-      const mag = i % 8 === 0;
-      S.box(0.14, 3.1, 0.14, railMat, sx, p.y + 1.7, sz, hwGroup);
-      S.box(0.85, 0.1, 0.18, S.E(mag ? 0xff2a6d : 0x39f3ff, 2.4), sx, p.y + 3.2, sz, hwGroup);
-      // Glowing head stays on every pillar. A real light only on every 6th.
-      if ((hwPillarN++ % 6) === 0) {
-        const lamp = new S.THREE.PointLight(mag ? 0xff4d86 : 0x7af6ff, 18, 22, 2);
-        lamp.position.set(sx, p.y + 3.0, sz);
-        hwGroup.add(lamp);
-      }
-    });
-  });
-  const dummy = new S.THREE.Object3D();
-  function hwInst(list, geo, mat, place, kind) {
-    if (!list.length) return;
-    const mesh = new S.THREE.InstancedMesh(geo, mat, list.length);
-    mesh.frustumCulled = false;
-    mesh.castShadow = false;
-    mesh.userData.planRoad = kind;
-    list.forEach((item, i) => { place(dummy, item); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); });
-    hwGroup.add(mesh);
-  }
-  hwInst(hwDash, new S.THREE.BoxGeometry(1, 1, 1), new S.THREE.MeshBasicMaterial({ color: 0xfff4c8, toneMapped: false }), (d, it) => {
-    d.position.set(it.x, it.y, it.z);
-    d.rotation.set(0, it.yaw, 0);
-    d.scale.set(0.22, 0.045, 2.3);
-  }, 'mark');
-  hwInst(barriers, new S.THREE.BoxGeometry(1, 1, 1), railMat, (d, it) => {
-    d.position.set(it.x, it.y, it.z);
-    d.rotation.set(0, it.yaw, 0);
-    d.scale.set(0.22, 0.85, it.len);
-  }, 'road');
-  hwInst(posts, new S.THREE.BoxGeometry(0.16, 0.9, 0.16), railMat, (d, it) => {
-    d.position.set(it.x, it.y, it.z);
-    d.rotation.set(0, 0, 0);
-    d.scale.set(1, 1, 1);
-  }, 'road');
-  const neonMat = new S.THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  if (!neons.length) {
-    window.__addHighwayLook = addHighwayLook;
-    return;
-  }
-  const neonMesh = new S.THREE.InstancedMesh(new S.THREE.BoxGeometry(1, 1, 1), neonMat, neons.length);
-  neonMesh.frustumCulled = false;
-  neonMesh.instanceColor = new S.THREE.InstancedBufferAttribute(new Float32Array(neons.length * 3), 3);
-  neons.forEach((it, i) => {
-    dummy.position.set(it.x, it.y, it.z);
-    dummy.rotation.set(0, it.yaw, 0);
-    dummy.scale.set(0.1, 0.16, it.len);
-    dummy.updateMatrix();
-    neonMesh.setMatrixAt(i, dummy.matrix);
-    neonMesh.setColorAt(i, new S.THREE.Color(it.mag ? 0xff2a6d : 0x39f3ff));
-  });
-  neonMesh.userData.planRoad = 'mark';
-  hwGroup.add(neonMesh);
-  function ramp(from, out) {
-    const steps = 9;
-    const pts = [];
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const p = {
-        x: from.x + out.x * t * 14,
-        z: from.z + out.z * t * 14,
-        y: from.y * (1 - t) + 0.12,
-      };
-      if (window.__footBlocked && window.__footBlocked(p.x, p.z)) return;
-      pts.push(p);
-    }
-    if (pts.length < 2) return;
-    const mesh = new S.THREE.Mesh(S.roadRibbon(pts, 2.4, (p) => p.y), deckMat);
-    mesh.userData.planRoad = 'road';
-    hwGroup.add(mesh);
-    pts.forEach((p, i) => { if (i % 2 === 0) S.box(0.45, Math.max(0.4, p.y), 0.45, S.M(0x232833), p.x, p.y / 2, p.z, hwGroup); });
-  }
-  runs.forEach(run => {
-    if (run.length < 6) return;
-    ramp(run[2], { x: -0.7, z: 0.4 });
-    ramp(run[run.length - 3], { x: 0.75, z: 0.35 });
-  });
-  window.__addHighwayLook = addHighwayLook;
-  }
-  const route = hw.map(p => ({ x: p.x, y: p.y + 0.08, z: p.z }));
-  for (let i = 0; i < 0; i++) {
-    const g = new S.THREE.Group();
-    const body = new S.THREE.Mesh(new S.THREE.BoxGeometry(1.8, 0.5, 4.0), S.M(i % 2 ? 0x241820 : 0x142028, { metalness: 0.66, roughness: 0.3 }));
-    body.position.y = 0.55;
-    const cab = new S.THREE.Mesh(new S.THREE.BoxGeometry(1.5, 0.38, 1.6), S.M(0x0c1018, { roughness: 0.15, metalness: 0.2 }));
-    cab.position.set(0, 0.95, -0.15);
-    const lampMat = S.E(0xe8fbff, 3.2);
-    const tailMat = S.E(0xff2438, 2.8);
-    [-0.55, 0.55].forEach(x => {
-      const head = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.26, 0.12, 0.08), lampMat);
-      head.position.set(x, 0.48, 1.95);
-      const tail = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.32, 0.1, 0.06), tailMat);
-      tail.position.set(x, 0.46, -1.95);
-      g.add(head, tail);
-    });
-    const headLight = new S.THREE.PointLight(0xdff6ff, 14, 12, 2);
-    headLight.position.set(0, 0.55, 2.3);
-    const tailLight = new S.THREE.PointLight(0xff2438, 6, 7, 2);
-    tailLight.position.set(0, 0.5, -2.2);
-    g.add(body, cab, headLight, tailLight);
-    S.scene.add(g);
-    S.cars.push({ g, route, routeSpeed: 0.045 + i * 0.008, u: i / 4, yaw0: 0, hoverHeight: null, fly: false });
-  }
+  // Keep the old alignment for clearance diagnostics only. sealRoads builds the loop.
   window.__highway = hw;
   S.sealRoads();
   console.info('[district] road', lane.length, 'highway', hw.length);
@@ -1749,7 +1556,11 @@ S.sealRoads = function sealRoads() {
     }
     if (avenueHits && walk) {
       const full = new S.THREE.Box3().setFromObject(walk);
-      S.scene.remove(walk); S.scene.remove(road);
+      S.scene.remove(walk, road);
+      walk.geometry.dispose();
+      road.geometry.dispose();
+      // Each plane owns its material and map until a replacement strip uses it.
+      const unused = new Set([walk.material, road.material]);
       for (let z = full.min.z; z < full.max.z - 0.05; z += 4) {
         const h = Math.min(4, full.max.z - z);
         const zc = z + h / 2;
@@ -1757,15 +1568,21 @@ S.sealRoads = function sealRoads() {
         for (let x = -8; x <= 8; x += 4) if (blocked(x, zc)) roadOk = false;
         for (let x = -15; x <= 15; x += 5) if (blocked(x, zc)) walkOk = false;
         if (walkOk) {
+          unused.delete(walk.material);
           const m = new S.THREE.Mesh(new S.THREE.PlaneGeometry(33, h), walk.material);
           m.rotation.x = -Math.PI / 2; m.position.set(0, 0.04, zc);
           m.userData.planRoad = 'walk'; S.scene.add(m);
         }
         if (roadOk) {
+          unused.delete(road.material);
           const m = new S.THREE.Mesh(new S.THREE.PlaneGeometry(16.2, h), road.material);
           m.rotation.x = -Math.PI / 2; m.position.set(0, 0.07, zc);
           m.userData.planRoad = 'road'; S.scene.add(m);
         }
+      }
+      for (const material of unused) {
+        material.map.dispose();
+        material.dispose();
       }
     }
   }
@@ -1795,7 +1612,11 @@ S.sealRoads = function sealRoads() {
     if (!o.isMesh || o.userData.planRoad !== 'mark' || o.isInstancedMesh) return;
     if (blocked(o.position.x, o.position.z)) marks.push(o);
   });
-  marks.forEach(o => { if (o.parent) o.parent.remove(o); });
+  // Non-instanced marks have individual boxes but share paint with other marks.
+  for (const mark of marks) {
+    mark.removeFromParent();
+    mark.geometry.dispose();
+  }
   let overlap = 0, checked = 0;
   S.scene.updateMatrixWorld(true);
   S.scene.traverse(o => {
@@ -1876,6 +1697,7 @@ S.loadCyberCity = function loadCyberCity() {
     city.updateMatrixWorld(true);
     S.darkenCityGround(city);
     window.__city = city;
+    loadDinerSigns().catch(err => console.error('diner signs', err));
     if (window.__streets) S.addStreetLights(window.__streets.lights || []);
     S.dressCityFacades(city);
     S.sealRoads();
@@ -1900,7 +1722,6 @@ S.darkenCityGround = function darkenCityGround(city) {
       if (m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.45) return;
       // Flat city slabs are the ground roads and sidewalks. Keep them matte and dark
       // so night exposure and bloom cannot turn them white.
-      m.map = wide ? S.asphaltMap() : S.pavingMap();
       m.color.set(wide ? 0x14181c : 0x323840);
       m.map = null;
       m.emissive && m.emissive.set(0x000000);
@@ -1929,10 +1750,11 @@ S.dressCityFacades = function dressCityFacades(city) {
     if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
   });
+  const scanBudgetMs = 32;
   let meshI = 0, triI = 0;
   function stepFacades() {
     const t0 = performance.now();
-    while (meshI < meshes.length && performance.now() - t0 < 32) {
+    while (meshI < meshes.length && performance.now() - t0 < scanBudgetMs) {
       const mesh = meshes[meshI];
       if (/Roof|SideCap/.test(mesh.name || '')) { meshI++; triI = 0; continue; }
       const pos = mesh.geometry.attributes.position;
@@ -1948,7 +1770,7 @@ S.dressCityFacades = function dressCityFacades(city) {
   }
   function scanSamples(mesh, pos, index, count, stride, t0) {
     for (let i = triI; i + 2 < count; i += stride) {
-      if (performance.now() - t0 > 32) { triI = i; return; }
+      if (performance.now() - t0 > scanBudgetMs) { triI = i; return; }
       triI = i + stride;
       for (let k = 0; k < 3; k++) {
         const vi = index ? index.getX(i + k) : i + k;
@@ -2311,10 +2133,17 @@ S.groundOnY = function groundOnY(obj) {
 }
 
 
-S.loadGltf = function loadGltf(base, name) {
-  return new Promise((resolve, reject) => {
-    S.gltfLoader.load(S.glbUrl(base + name), gltf => resolve(gltf.scene), undefined, reject);
-  });
+async function loadOptionalModel(base, name) {
+  try {
+    return await S.gltfLoader.loadAsync(S.glbUrl(base + name));
+  } catch (err) {
+    console.warn(`Skipping optional model ${base}${name}`, err);
+    return null;
+  }
+}
+
+function loadScenes(base, names) {
+  return Promise.all(names.map(async name => (await loadOptionalModel(base, name))?.scene));
 }
 
 export function initCitySky() {
@@ -2704,9 +2533,7 @@ S.avs = [];
 S.av(30, -40, 5, 0x00f0ff);
  // one far-left only
 
-// ---- plaza "steam" was default square Points sprites (pale grey pixels) — replaced with glitch holo columns ----
-S.steams = [];
- // kept empty; tick still safe
+// Plaza holograms
 S.glitchHolos = [];
 
 S.makeGlitchHolo(-17.5, 19.2, 0xff2a6d);
@@ -2716,13 +2543,6 @@ S.makeGlitchHolo(17.5, 19.2, 0x00f0ff);
 S.makeGlitchHolo(-5.5, 24.5, 0x00f0ff);
 
 S.makeGlitchHolo(9.0, 24.5, 0xff2a6d);
-
-
-// ---- hero events (original, not IP) ----
-S.heroes = [];
-
-// hero flyers disabled — trails were banding the frame
-S.nextHero = 12;
 
 
 // ---- cars ----
@@ -2833,16 +2653,6 @@ S.DINER_SIGNS = [
   { variant: 'ramen', text: 'h-industry-mart.png', color: S.CYAN, x: 16.55, y: 3, z: 24.4, yaw: Math.PI / 2 },
 ];
 
-S.dinerVariantCache = {};
-
-S.dinerTextCache = {};
-
-S.whenCityReady().then(() => Promise.all(S.DINER_SIGNS.map(S.placeDinerSign))).then(signs => {
-  window.__dinerSigns = signs;
-  console.info('[signs]', signs.length);
-}).catch(err => console.error('diner signs', err));
-
-
 // Street pedestrians and office/plaza props. Girl keeps her original outfit:
 // the added StreetWear dress is never shown.
 S.streetGirls = [];
@@ -2867,243 +2677,9 @@ window.__ORANGE = {"pts":[{"x":13.19,"z":-55.37,"w":5.6},{"x":14.3,"z":-55.55,"w
 
 export function initDistrict() {
 
-window.__renderCityPlan = function (withRoads, highwayOnly, opts) {
-  opts = opts || {};
-  const W = 2048;
-  const occupancy = !!opts.occupancy;
-  // Same 1.6 m mesh-AABB cutoff as the clean plan Andrew reviews, so short
-  // sheds that live inside combined city meshes are included, but low ground
-  // decks that are invisible on the plan are not.
-  const minH = 1.6;
-  const buildings = [];
-  const takeMesh = (o) => {
-    if (!o.isMesh || !o.geometry) return;
-    const box = new S.THREE.Box3().setFromObject(o);
-    if (box.max.y - box.min.y < minH) return;
-    buildings.push(o);
-  };
-  if (window.__city) {
-    window.__city.updateMatrixWorld(true);
-    window.__city.traverse(takeMesh);
-  }
-  const extra = [];
-  if (S.oldSiteFill) extra.push(S.oldSiteFill);
-  extra.forEach(root => {
-    root.updateMatrixWorld(true);
-    root.traverse(takeMesh);
-  });
+  window.__renderCityPlan = renderCityPlan;
 
-  const roads = [];
-  S.scene.traverse(o => { if (o.isMesh && o.userData.planRoad) roads.push(o); });
-  const inHighway = (m) => {
-    let n = m;
-    while (n) { if (n === window.__hwGroup) return true; n = n.parent; }
-    return false;
-  };
-  const shownRoads = highwayOnly ? roads.filter(inHighway) : roads;
-  const bounds = new S.THREE.Box3();
-  buildings.forEach(m => bounds.expandByObject(m));
-  bounds.expandByPoint(new S.THREE.Vector3(-S.FW / 2, 0, -S.FD / 2));
-  bounds.expandByPoint(new S.THREE.Vector3(S.FW / 2, 30, S.FD / 2));
-  roads.forEach(m => bounds.expandByObject(m));
-  let world, half, cx, cz, x0, x1, z0, z1;
-  if (opts.fixed !== false) {
-    // Same 210 m orthographic frame as docs/city-plan.md
-    world = 210;
-    half = world / 2;
-    x0 = -100.76154028251767;
-    z0 = -87.36261804588139;
-    x1 = x0 + world;
-    z1 = z0 + world;
-    cx = x0 + half;
-    cz = z0 + half;
-  } else {
-    const spanNeed = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) + 24;
-    world = Math.ceil(spanNeed / 10) * 10;
-    half = world / 2;
-    cx = (bounds.min.x + bounds.max.x) / 2;
-    cz = (bounds.min.z + bounds.max.z) / 2;
-    x0 = cx - half; x1 = cx + half;
-    z0 = cz - half; z1 = cz + half;
-  }
-  const savedVis = [];
-  S.scene.traverse(o => savedVis.push([o, o.visible]));
-  S.scene.traverse(o => { o.visible = false; });
-  S.scene.visible = true;
-  const show = (o) => { let n = o; while (n) { n.visible = true; n = n.parent; } };
-  const ground = new S.THREE.Mesh(new S.THREE.PlaneGeometry(world + 40, world + 40), new S.THREE.MeshBasicMaterial({ color: 0xffffff }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(cx, -0.4, cz);
-  S.scene.add(ground);
-  show(ground);
-  const grey = new S.THREE.MeshBasicMaterial({ color: 0x8d939c });
-  const savedMat = buildings.map(m => [m, m.material]);
-  const edgeMat = new S.THREE.LineBasicMaterial({ color: 0x2a2e33 });
-  const edgeLines = [];
-  buildings.forEach(m => {
-    m.material = grey;
-    show(m);
-    const line = new S.THREE.LineSegments(new S.THREE.EdgesGeometry(m.geometry, 28), edgeMat);
-    m.add(line);
-    edgeLines.push(line);
-  });
-  let office = null, atomLot = null;
-  if (!occupancy) {
-    const twFw = S.TOWER_FW || S.FW, twFd = S.TOWER_FD || S.FD;
-    office = new S.THREE.Mesh(new S.THREE.BoxGeometry(twFw, 1.2, twFd), new S.THREE.MeshBasicMaterial({ color: 0xff2ad0 }));
-    office.position.set(S.TOWER_X || 0, 0.2, S.TOWER_Z || 0);
-    office.rotation.y = ((S.TOWER_ROT != null) ? S.TOWER_ROT : 138) * Math.PI / 180;
-    const officeLine = new S.THREE.LineSegments(new S.THREE.EdgesGeometry(office.geometry), new S.THREE.LineBasicMaterial({ color: 0x7a1060 }));
-    office.add(officeLine);
-    S.scene.add(office);
-    show(office);
-    atomLot = new S.THREE.Mesh(new S.THREE.BoxGeometry(6.6, 1.2, 6.6), new S.THREE.MeshBasicMaterial({ color: 0xd4a017 }));
-    atomLot.position.set(42.4, 0.2, -37.2);
-    const atomLine = new S.THREE.LineSegments(new S.THREE.EdgesGeometry(atomLot.geometry), new S.THREE.LineBasicMaterial({ color: 0x7a5a08 }));
-    atomLot.add(atomLine);
-    S.scene.add(atomLot);
-    show(atomLot);
-  } else if (window.__atom) {
-    // Keep the ATOM lot occupied so clearance tests see it, without the gold overlay.
-    atomLot = new S.THREE.Mesh(new S.THREE.BoxGeometry(6.6, 1.2, 6.6), new S.THREE.MeshBasicMaterial({ color: 0x8d939c }));
-    atomLot.position.set(42.4, 0.2, -37.2);
-    S.scene.add(atomLot);
-    show(atomLot);
-  }
-  const savedRoad = [];
-  const roadFlat = new S.THREE.MeshBasicMaterial({ color: 0x4e5966 });
-  const walkFlat = new S.THREE.MeshBasicMaterial({ color: 0xb7c0c8 });
-  const markFlat = new S.THREE.MeshBasicMaterial({ color: 0xf7f4ea });
-  const hwyFlat = new S.THREE.MeshBasicMaterial({ color: 0xff7a18 });
-  if (withRoads || highwayOnly) {
-    shownRoads.forEach(m => {
-      savedRoad.push([m, m.material]);
-      m.material = highwayOnly ? hwyFlat : (m.userData.planRoad === 'walk' ? walkFlat : (m.userData.planRoad === 'mark' ? markFlat : roadFlat));
-      show(m);
-    });
-  }
-  const cam = new S.THREE.OrthographicCamera(-half, half, half, -half, 0.1, 800);
-  cam.position.set(cx, 240, cz);
-  cam.up.set(0, 0, -1);
-  cam.lookAt(cx, 0, cz);
-  const prevTarget = S.renderer.getRenderTarget();
-  const prevSize = S.renderer.getSize(new S.THREE.Vector2());
-  const prevPR = S.renderer.getPixelRatio();
-  const prevFog = S.scene.fog;
-  const prevBg = S.scene.background;
-  S.scene.fog = null;
-  S.scene.background = new S.THREE.Color(0xffffff);
-  const rt = new S.THREE.WebGLRenderTarget(W, W);
-  S.renderer.setPixelRatio(1);
-  S.renderer.setSize(W, W, false);
-  S.renderer.setRenderTarget(rt);
-  S.renderer.setClearColor(0xffffff, 1);
-  S.renderer.render(S.scene, cam);
-  const buf = new Uint8Array(W * W * 4);
-  S.renderer.readRenderTargetPixels(rt, 0, 0, W, W, buf);
-  S.renderer.setRenderTarget(prevTarget);
-  S.renderer.setPixelRatio(prevPR);
-  S.renderer.setSize(prevSize.x, prevSize.y, false);
-  S.scene.fog = prevFog;
-  S.scene.background = prevBg;
-  savedVis.forEach(([o, v]) => { o.visible = v; });
-  savedMat.forEach(([m, mat]) => { m.material = mat; });
-  savedRoad.forEach(([m, mat]) => { m.material = mat; });
-  edgeLines.forEach(l => l.parent && l.parent.remove(l));
-  S.scene.remove(ground);
-  if (office) S.scene.remove(office);
-  if (atomLot) S.scene.remove(atomLot);
-  rt.dispose();
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = W;
-  const g = canvas.getContext('2d');
-  const img = g.createImageData(W, W);
-  for (let y = 0; y < W; y++) {
-    const src = (W - 1 - y) * W * 4;
-    img.data.set(buf.subarray(src, src + W * 4), y * W * 4);
-  }
-  g.putImageData(img, 0, 0);
-  const mpp = world / W;
-  if (occupancy) {
-    const occ = new Uint8Array(W * W);
-    let nOcc = 0;
-    const data = img.data;
-    for (let i = 0, p = 0; i < W * W; i++, p += 4) {
-      // Anything not near-white is a building, shed, road, rail, or highway.
-      if (data[p] < 230 || data[p + 1] < 230 || data[p + 2] < 230) {
-        occ[i] = 1; nOcc++;
-      }
-    }
-    return {
-      png: canvas.toDataURL('image/png'),
-      occupancy: occ,
-      occupied: nOcc,
-      width: W, height: W,
-      x0, x1, z0, z1, cx, cz, world,
-      metersPerPixel: mpp,
-      north: '-Z is up',
-    };
-  }
-  g.strokeStyle = 'rgba(20,24,28,0.22)';
-  g.lineWidth = 1;
-  g.fillStyle = '#1a1e22';
-  g.font = '22px sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (let x = Math.ceil(x0 / 10) * 10; x <= x1; x += 10) {
-    const px = (x - x0) / world * W;
-    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, W); g.stroke();
-    if (x % 20 === 0) g.fillText(String(x), px, 28);
-  }
-  g.textAlign = 'left';
-  for (let z = Math.ceil(z0 / 10) * 10; z <= z1; z += 10) {
-    const py = (z - z0) / world * W;
-    g.beginPath(); g.moveTo(0, py); g.lineTo(W, py); g.stroke();
-    if (z % 20 === 0) g.fillText(String(z), 8, py - 12);
-  }
-  const barM = 50;
-  const barPx = barM / mpp;
-  const bx = 48, by = W - 56;
-  g.strokeStyle = '#111';
-  g.lineWidth = 4;
-  g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + barPx, by); g.stroke();
-  g.lineWidth = 3;
-  g.beginPath(); g.moveTo(bx, by - 8); g.lineTo(bx, by + 8); g.moveTo(bx + barPx, by - 8); g.lineTo(bx + barPx, by + 8); g.stroke();
-  g.font = '24px sans-serif';
-  g.textAlign = 'center';
-  g.fillText('50 m', bx + barPx / 2, by - 18);
-  const nx = W - 90, ny = 100;
-  g.strokeStyle = '#111';
-  g.fillStyle = '#111';
-  g.lineWidth = 4;
-  g.beginPath(); g.moveTo(nx, ny + 50); g.lineTo(nx, ny - 36); g.stroke();
-  g.beginPath(); g.moveTo(nx, ny - 48); g.lineTo(nx - 14, ny - 20); g.lineTo(nx + 14, ny - 20); g.closePath(); g.fill();
-  g.font = '28px sans-serif';
-  g.textAlign = 'center';
-  g.fillText('N', nx, ny - 70);
-  const label = (wx, wz, text, color, dx, dy) => {
-    const px = (wx - x0) / world * W + (dx || 0);
-    const py = (wz - z0) / world * W + (dy || 0);
-    g.fillStyle = color;
-    g.font = '28px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(text, px, py);
-  };
-  label(S.TOWER_X || 0, S.TOWER_Z || 0, 'H TOWER', '#c01880', 0, 52);
-  label(42.4, -37.2, 'ATOM', '#8a6a10', 0, -22);
-
-  return {
-    png: canvas.toDataURL('image/png'),
-    width: W,
-    height: W,
-    x0, x1, z0, z1, cx, cz, world,
-    metersPerPixel: mpp,
-    north: '-Z is up',
-  };
-};
-
-fetch('assets/city/streets.json').then(r => r.json()).then(S.applyStreetGraph).catch(err => console.error('streets', err));
+loadJson('assets/city/streets.json').then(S.applyStreetGraph).catch(err => console.error('streets', err));
 
 S.streetLightsOn = false;
 
@@ -3127,9 +2703,9 @@ S.kenneyBuildings = [];
     const skyNames = ['building-skyscraper-a.glb','building-skyscraper-b.glb','building-skyscraper-c.glb','building-skyscraper-d.glb','building-skyscraper-e.glb'];
     const midNames = ['building-a.glb','building-e.glb','building-h.glb','building-k.glb'];
     const carNames = ['sedan-sports.glb','hatchback-sports.glb','race-future.glb','suv-luxury.glb','taxi.glb','van.glb','truck.glb','delivery.glb'];
-    const skies = await Promise.all(skyNames.map(n => S.loadGltf(S.MODEL_BASE_CITY, n).catch(() => null)));
-    const mids = await Promise.all(midNames.map(n => S.loadGltf(S.MODEL_BASE_CITY, n).catch(() => null)));
-    const carScenes = await Promise.all(carNames.map(n => S.loadGltf(S.MODEL_BASE_CARS, n).catch(() => null)));
+    const skies = await loadScenes(S.MODEL_BASE_CITY, skyNames);
+    const mids = await loadScenes(S.MODEL_BASE_CITY, midNames);
+    const carScenes = await loadScenes(S.MODEL_BASE_CARS, carNames);
     // Place Kenney skyscrapers as framing mid-distance towers (gaps preserved)
     const slots = [
       { x: -55, z: 8, s: 20, neon: 0x00f0ff },
@@ -3274,9 +2850,6 @@ S.kenneyBuildings = [];
 
     // ---- Variant A: Quaternius CC0 clothed walkers (see models/runtime/people/quaternius/LICENSE.txt) ----
     if (S.PEOPLE_VARIANT === 'a') {
-      const loadGltfFull = (base, name) => new Promise((resolve, reject) => {
-        S.gltfLoader.load(S.glbUrl(base + name), gltf => resolve(gltf), undefined, reject);
-      });
       const QBASE = 'models/runtime/people/quaternius/';
       // char_shirt.glb excluded — chibi/big-head proportions (headFrac~0.29)
       // hooded.glb dropped — hood silhouette reads oversized/chibi at street distance
@@ -3286,7 +2859,7 @@ S.kenneyBuildings = [];
         'casual.glb', 'woman_casual.glb',
         'scifi.glb', 'woman1.glb', 'woman3.glb',
       ];
-      const qGltfs = await Promise.all(qFiles.map(n => loadGltfFull(QBASE, n).catch(e => { console.warn('[people-a] fail', n, e); return null; })));
+      const qGltfs = await Promise.all(qFiles.map(name => loadOptionalModel(QBASE, name)));
       const templates = [];
       qGltfs.forEach((gltf, i) => {
         if (!gltf) return;

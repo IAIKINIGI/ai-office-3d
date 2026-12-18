@@ -1,4 +1,5 @@
 import { S } from './scope.js';
+import { loadJson } from './shared.js';
 
 
 // Longer keys first so Hailey2 is not swallowed by Hailey.
@@ -2225,35 +2226,56 @@ S.attachProof = function attachProof(id, url) {
 }
 
 
+// The bind-pose geometry and rig hierarchy are fixed after loading. Cache
+// only the candidates, never the pose-dependent transforms or sole height.
+const footSamples = new WeakMap();
+const MAX_BIND_FOOT_Y = 0.18;
+
+function getFootSamples(model) {
+  if (footSamples.has(model)) return footSamples.get(model);
+  const meshes = [];
+  model.traverse(mesh => {
+    if (!mesh.isSkinnedMesh) return;
+    const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+    if (!position || !skinIndex || !skinWeight) return;
+    const indices = [];
+    for (let i = 0; i < position.count; i++) {
+      if (position.getY(i) <= MAX_BIND_FOOT_Y) indices.push(i);
+    }
+    if (indices.length) meshes.push({ mesh, position, skinIndex, skinWeight, indices });
+  });
+  const feet = ['Left', 'Right'].map(side => ({
+    foot: model.getObjectByName(`mixamorig${side}Foot`),
+    toe: model.getObjectByName(`mixamorig${side}ToeBase`),
+  }));
+  const samples = { meshes, feet };
+  footSamples.set(model, samples);
+  return samples;
+}
+
 S.mandySoleY = function mandySoleY(model) {
   // Same skinning path as __meshBounds, which matches the picture.
   // Toe bones sit above the heel once the foot flexes, so the mesh is the contact.
   model.updateWorldMatrix(true, true);
   model.getWorldPosition(S._soleOrigin);
   let min = Infinity;
-  model.traverse(o => {
-    if (!o.isSkinnedMesh) return;
-    const pos = o.geometry.attributes.position;
-    const si = o.geometry.attributes.skinIndex;
-    const sw = o.geometry.attributes.skinWeight;
-    if (!pos || !si || !sw) return;
-    o.skeleton.update();
-    const bones = o.skeleton.boneMatrices;
-    for (let i = 0; i < pos.count; i++) {
-      if (pos.getY(i) > 0.18) continue;
-      S._soleV.fromBufferAttribute(pos, i).applyMatrix4(o.bindMatrix);
+  for (const { mesh, position, skinIndex, skinWeight, indices } of getFootSamples(model).meshes) {
+    mesh.skeleton.update();
+    const bones = mesh.skeleton.boneMatrices;
+    for (const i of indices) {
+      S._soleV.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix);
       S._soleAcc.set(0, 0, 0);
       for (let k = 0; k < 4; k++) {
-        const w = sw.getComponent(i, k);
+        const w = skinWeight.getComponent(i, k);
         if (w <= 0) continue;
-        S._soleM.fromArray(bones, si.getComponent(i, k) * 16);
+        S._soleM.fromArray(bones, skinIndex.getComponent(i, k) * 16);
         S._soleP.copy(S._soleV).applyMatrix4(S._soleM).multiplyScalar(w);
         S._soleAcc.add(S._soleP);
       }
-      S._soleAcc.applyMatrix4(o.bindMatrixInverse).applyMatrix4(o.matrixWorld);
+      S._soleAcc.applyMatrix4(mesh.bindMatrixInverse).applyMatrix4(mesh.matrixWorld);
       if (S._soleAcc.y < min) min = S._soleAcc.y;
     }
-  });
+  }
   if (!Number.isFinite(min)) return null;
   return min - S._soleOrigin.y;
 }
@@ -2261,9 +2283,7 @@ S.mandySoleY = function mandySoleY(model) {
 
 S.flattenMandyFeet = function flattenMandyFeet(model) {
   // The sit clip points the toes down. Level each foot so the sole sits on the slab.
-  for (const [footName, toeName] of [['mixamorigLeftFoot', 'mixamorigLeftToeBase'], ['mixamorigRightFoot', 'mixamorigRightToeBase']]) {
-    const foot = model.getObjectByName(footName);
-    const toe = model.getObjectByName(toeName);
+  for (const { foot, toe } of getFootSamples(model).feet) {
     if (!foot || !toe || !foot.parent) continue;
     foot.getWorldPosition(S._flatA);
     toe.getWorldPosition(S._flatB);
@@ -2301,8 +2321,9 @@ S.syncProof = function syncProof(dt) {
     const pose = entry.agent.pose;
     const inCabin = rig.parent === S.lift.cabin;
     const outside = rig.parent === S.scene;
-    if ((entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly') && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
-    if (entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly' || entry.id === 'penny') {
+    const sampleMesh = entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly';
+    if (sampleMesh && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
+    if (sampleMesh || entry.id === 'penny') {
       let sole = entry.id === 'penny' ? S.pennySoleY(entry.model) : S.mandySoleY(entry.model);
       // A bad skin sample (seen once inside the lift) would throw her a metre up.
       const soleBad = entry.id === 'penny'
@@ -2317,10 +2338,9 @@ S.syncProof = function syncProof(dt) {
         entry.footY = prev == null ? need : Math.max(need, prev + (need - prev) * 0.45);
         y = entry.footY;
       }
-      if (entry.id === 'mandy') window.__mandyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin };
-      else if (entry.id === 'penny') window.__pennyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
-      else if (entry.id === 'hailey') window.__haileyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
-      else if (entry.id === 'holly') window.__hollyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin, clip: entry.current };
+      const foot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin };
+      if (entry.id !== 'mandy') foot.clip = entry.current;
+      window[`__${entry.id}Foot`] = foot;
     } else if (entry.id === 'andrew' && (pose === 'sit' || pose === 'play') && !inCabin) {
       // Lounge seats were raised to Mandy's seated pelvis. His own desk stays at y = 0.
       y = S.ANDREW_LOUNGE_Y;
@@ -2334,6 +2354,7 @@ S.syncProof = function syncProof(dt) {
 }
 
 
+const pennyBones = new WeakMap();
 S.pennySoleY = function pennySoleY(model) {
   // The skinned-vertex sample used for Mandy reads this mesh's indices wrong
   // and reports a shin as the sole, which plants her knees on the slab.
@@ -2341,9 +2362,11 @@ S.pennySoleY = function pennySoleY(model) {
   model.updateWorldMatrix(true, true);
   model.getWorldPosition(S._soleOrigin);
   let min = Infinity;
-  for (const name of ['Left_ankle_023', 'Right_ankle_023', 'Left_toe_024', 'Right_toe_047']) {
-    const bone = model.getObjectByName(name);
-    if (!bone) continue;
+  if (!pennyBones.has(model)) {
+    const names = ['Left_ankle_023', 'Right_ankle_023', 'Left_toe_024', 'Right_toe_047'];
+    pennyBones.set(model, names.map(name => model.getObjectByName(name)).filter(Boolean));
+  }
+  for (const bone of pennyBones.get(model)) {
     const y = bone.getWorldPosition(S._soleV).y - S._soleOrigin.y;
     if (y < min) min = y;
   }
@@ -2571,11 +2594,10 @@ S.retargetPennyClip = function retargetPennyClip(sourceRoot, clip, outName, pair
 S.attachPenny = function attachPenny() {
   const agent = S.castById.penny;
   if (!agent) return;
-  const loadGltf = (url) => new Promise((resolve, reject) => S.gltfLoader.load(url, resolve, undefined, reject));
   Promise.all([
-    fetch('assets/characters/bone-map-mixamo.json').then(r => r.json()),
-    loadGltf('assets/characters/penny.glb'),
-    loadGltf('assets/characters/quaternius/AnimationLibrary_Godot_Standard.gltf'),
+    loadJson('assets/characters/bone-map-mixamo.json'),
+    S.gltfLoader.loadAsync('assets/characters/penny.glb'),
+    S.gltfLoader.loadAsync('assets/characters/quaternius/AnimationLibrary_Godot_Standard.gltf'),
   ]).then(([map, pennyGltf, srcGltf]) => {
     const model = pennyGltf.scene;
     const source = srcGltf.scene;

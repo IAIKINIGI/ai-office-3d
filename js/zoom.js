@@ -1,8 +1,6 @@
 import { S } from './scope.js';
 
-function ease(x) {
-  return S.ease ? S.ease(x) : (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-}
+import { ease, STREET_FOV, BOOKING_FOV } from './camera.js';
 
 S.camFlyTween = null;
 S.camFlySaved = null;
@@ -43,7 +41,7 @@ S.flyTo = function flyTo({ pos, tgt, minDistance, duration, inspect, title }) {
     fromFov: S.camera.fov,
     toPos: pos.clone ? pos.clone() : pos,
     toTgt: tgt.clone ? tgt.clone() : tgt,
-    toFov: inspect === 'hb' ? 72 : 42,
+    toFov: inspect === 'hb' ? BOOKING_FOV : STREET_FOV,
     minDistance: minDistance != null ? minDistance : 8,
     returning: false,
   };
@@ -81,7 +79,7 @@ S.flyBack = function flyBack() {
     fromFov: S.camera.fov,
     toPos: saved.pos,
     toTgt: saved.tgt,
-    toFov: saved.fov || 42,
+    toFov: saved.fov || STREET_FOV,
     minDistance: saved.minDistance,
     returning: true,
   };
@@ -162,7 +160,7 @@ S.frameAgent = function frameAgent(label) {
   const inspect = label.floor && label.floor.id === 'hb' ? 'hb'
     : (label.floor && label.floor.id === 'exec' ? 'ceo' : null);
   S.flyTo({ pos: cam, tgt, minDistance: 2.6, duration: 1.0, inspect, title: label.text });
-  if (label.floor) S.openPanel(label.floor, { fromZoom: true });
+  if (label.floor) S.openPanel(label.floor);
 };
 
 S.frameFloor = function frameFloor(f) {
@@ -170,12 +168,12 @@ S.frameFloor = function frameFloor(f) {
   S.zoomFloor = f;
   if (f.id === 'hb' && S.HB_POS && S.HB_TGT) {
     S.flyTo({ pos: S.HB_POS.clone(), tgt: S.HB_TGT.clone(), minDistance: 5, duration: 1.0, inspect: 'hb', title: f.lv + 'F' });
-    S.openPanel(f, { fromZoom: true });
+    S.openPanel(f);
     return;
   }
   if (f.id === 'exec' && S.CEO_POS && S.CEO_TGT) {
     S.flyTo({ pos: S.CEO_POS.clone(), tgt: S.CEO_TGT.clone(), minDistance: 8, duration: 1.0, inspect: 'ceo', title: f.lv + 'F' });
-    S.openPanel(f, { fromZoom: true });
+    S.openPanel(f);
     return;
   }
   const y = (f.lv - 1) * S.FH + S.FH / 2;
@@ -188,7 +186,7 @@ S.frameFloor = function frameFloor(f) {
   }
   S.focusY = tgt.y;
   S.flyTo({ pos: cam, tgt, minDistance: 8, duration: 1.05, inspect: null, title: f.lv + 'F' });
-  S.openPanel(f, { fromZoom: true });
+  S.openPanel(f);
 };
 
 S.frameBuilding = function frameBuilding(id) {
