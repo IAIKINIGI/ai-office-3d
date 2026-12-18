@@ -58,7 +58,7 @@ S.flyTo = function flyTo({ pos, tgt, minDistance, duration, inspect, title }) {
 };
 
 S.flyBack = function flyBack() {
-  if (S.panel) S.panel.classList.remove('open');
+  if (S.panel) { S.panel.classList.remove('open'); S.panel.setAttribute('aria-hidden', 'true'); }
   if (S.floorTags) S.floorTags.forEach(x => x.el.classList.remove('sel'));
   S.hbInspect = false;
   S.ceoInspect = false;
