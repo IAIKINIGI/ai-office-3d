@@ -661,6 +661,41 @@ S.FLOORS.forEach((f, idx) => {
     }
     S.workstation(g, 4.5, -1.5, c, null, f);
   }
+  // v29 interior finish pass: low-profile architectural details along the rear wall
+  // and ceiling. Keep clear of workstation footprints and the central circulation aisle.
+  if (!S.isVac(f) && !['hall', 'hb'].includes(f.id)) {
+    const trim = S.M(0x26394a, { metalness: 0.62, roughness: 0.38 });
+    const cabinet = S.M(0x111b28, { metalness: 0.38, roughness: 0.52 });
+    const inset = S.M(0x1b2b3a, { metalness: 0.25, roughness: 0.62 });
+    const warm = S.E(0xffd69a, 0.72);
+    const accent = f.id === 'exec' ? 0xfcee0a : (idx % 2 ? 0x00f0ff : 0xff2a6d);
+    // Rear-wall credenza with framed cabinet fronts and a continuous task-light strip.
+    S.box(13.2, 0.92, 0.58, cabinet, 0, 0.62, -6.02, g);
+    S.box(13.35, 0.07, 0.66, trim, 0, 1.12, -6.02, g);
+    for (let cx = -5.2; cx <= 5.21; cx += 2.6) {
+      S.box(0.045, 0.68, 0.025, trim, cx, 0.64, -5.71, g);
+      S.box(1.05, 0.52, 0.035, inset, cx + 0.62, 0.64, -5.69, g);
+    }
+    S.box(11.8, 0.035, 0.035, warm, 0, 1.17, -5.68, g);
+    // Slim acoustic ceiling baffles, deliberately non-emissive to avoid bloom.
+    for (let bx = -6; bx <= 6.01; bx += 2.4) {
+      S.box(0.10, 0.08, 3.0, trim, bx, S.FH - 0.42, -1.45, g);
+    }
+    // Side-wall planters and a small framed information/display panel.
+    for (const side of [-1, 1]) {
+      S.box(0.82, 0.48, 0.72, cabinet, side * 9.55, 0.43, 3.35, g);
+      S.box(0.74, 0.045, 0.64, trim, side * 9.55, 0.69, 3.35, g);
+      const pot = S.box(0.34, 0.42, 0.34, S.M(0x17252a, { roughness: 0.8 }), side * 9.55, 0.92, 3.35, g);
+      const leafMat = S.M(0x286b54, { roughness: 0.88 });
+      for (let k = 0; k < 3; k++) {
+        const leaf = new S.THREE.Mesh(new S.THREE.ConeGeometry(0.16, 0.68, 5), leafMat);
+        leaf.position.set(side * 9.55 + (k - 1) * 0.16, 1.38 + (k % 2) * 0.08, 3.35 + (k % 2) * 0.12);
+        leaf.rotation.z = (k - 1) * 0.28; g.add(leaf);
+      }
+    }
+    // Department identity strip over the rear storage wall.
+    S.box(3.0, 0.06, 0.035, S.E(accent, 0.9), 0, 1.48, -5.68, g);
+  }
   S.floorGroups.push({ g, f });
 });
 

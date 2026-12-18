@@ -29,6 +29,95 @@ S.DRACOLoader = DRACOLoader;
 S.SkeletonUtils = SkeletonUtils;
 S.mergeGeometries = mergeGeometries;
 
+// Runtime QA telemetry and optional compact dashboard. Sampling is once per second.
+(() => {
+  const qa = {
+    lodEnabled: true,
+    frames: 0,
+    windowStart: performance.now(),
+    frameTimes: [],
+    latest: null,
+    panel: null,
+    recordFrame(nowMs, frameMs, info) {
+      this.frames++;
+      if (Number.isFinite(frameMs) && frameMs > 0 && frameMs < 2000) this.frameTimes.push(frameMs);
+      const elapsed = nowMs - this.windowStart;
+      if (elapsed < 1000) return;
+      const sorted = this.frameTimes.slice().sort((a, b) => a - b);
+      const avg = sorted.length ? sorted.reduce((a, b) => a + b, 0) / sorted.length : null;
+      const pct = (p) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))] : null;
+      const render = info && info.render ? info.render : {};
+      this.latest = {
+        fps: +(this.frames * 1000 / elapsed).toFixed(1),
+        frameMsAvg: avg == null ? null : +avg.toFixed(2),
+        frameMsP50: pct(0.50) == null ? null : +pct(0.50).toFixed(2),
+        frameMsP95: pct(0.95) == null ? null : +pct(0.95).toFixed(2),
+        drawCalls: render.calls || 0,
+        triangles: render.triangles || 0,
+        points: render.points || 0,
+        lines: render.lines || 0,
+        geometries: info ? info.memory.geometries : null,
+        textures: info ? info.memory.textures : null,
+        assetQueue: window.__assetStreaming ? { queued: window.__assetStreaming.queued, active: window.__assetStreaming.active, concurrency: window.__assetStreaming.concurrency } : null,
+        lod: window.__assetLOD || null,
+        animationMixers: S.mixers ? S.mixers.length : 0,
+        proofCharacters: S.proofHumans ? S.proofHumans.map(e => ({ id: e.id, clip: e.current || null, availableClips: Object.keys(e.clips || {}) })) : []
+      };
+      this.frames = 0;
+      this.frameTimes.length = 0;
+      this.windowStart = nowMs;
+      if (this.panel) this.renderDashboard();
+    },
+    snapshot() { return this.latest || { status: 'warming-up' }; },
+    setLODEnabled(enabled) {
+      this.lodEnabled = !!enabled;
+      if (S.updateAssetLOD) S.updateAssetLOD(performance.now());
+      return this.lodEnabled;
+    },
+    renderDashboard() {
+      if (!this.panel) return;
+      const d = this.snapshot();
+      const fmt = (v) => v == null ? 'warming up' : String(v);
+      this.panel.textContent =
+        `AI OFFICE · RUNTIME QA\n` +
+        `FPS             ${fmt(d.fps)}\n` +
+        `Frame avg       ${fmt(d.frameMsAvg)} ms\n` +
+        `Frame P95       ${fmt(d.frameMsP95)} ms\n` +
+        `Draw calls      ${fmt(d.drawCalls)}\n` +
+        `Triangles       ${fmt(d.triangles)}\n` +
+        `Geometries      ${fmt(d.geometries)}\n` +
+        `Textures        ${fmt(d.textures)}\n` +
+        `LOD hidden      ${fmt(d.lod && d.lod.hidden)}\n` +
+        `Animation rigs  ${fmt(d.animationMixers)}\n` +
+        `GLB queue       ${d.assetQueue ? `${d.assetQueue.active} active / ${d.assetQueue.queued} queued` : 'n/a'}\n` +
+        `LOD A/B         window.__AI_OFFICE_QA.setLODEnabled(false/true)`;
+    },
+    showDashboard() {
+      if (!this.panel) {
+        const el = document.createElement('pre');
+        el.id = 'ai-office-qa-dashboard';
+        Object.assign(el.style, {
+          position: 'fixed', right: '12px', bottom: '12px', zIndex: '99999',
+          margin: '0', padding: '12px 14px', minWidth: '250px',
+          color: '#d9faff', background: 'rgba(5, 10, 24, .90)',
+          border: '1px solid rgba(0, 229, 255, .55)', borderRadius: '8px',
+          boxShadow: '0 8px 28px rgba(0,0,0,.35)', font: '12px/1.55 monospace',
+          whiteSpace: 'pre', pointerEvents: 'none'
+        });
+        document.body.appendChild(el);
+        this.panel = el;
+      }
+      this.renderDashboard();
+      return 'Runtime QA dashboard shown';
+    },
+    hideDashboard() {
+      if (this.panel) this.panel.remove();
+      this.panel = null;
+      return 'Runtime QA dashboard hidden';
+    }
+  };
+  window.__AI_OFFICE_QA = qa;
+})();
 
 
 S.qText = function qText() {
@@ -73,7 +162,8 @@ S.tick = function tick() {
   const nowMs = performance.now();
   const frameMs = nowMs - S.qPrevMs; S.qPrevMs = nowMs;
   const t = S.clock.getElapsedTime(), dt = Math.min(t - S.last, 0.05); S.last = t;
-  if (document.hidden) { requestAnimationFrame(tick); return; }
+  if (document.hidden) { S.wasHidden = true; return; }
+  if (S.wasHidden) { S.wasHidden = false; S.last = t; S.qPrevMs = nowMs; }
   if (window.__LOCK_CAM) {
     S.camera.position.copy(window.__LOCK_CAM.pos);
     S.controls.target.copy(window.__LOCK_CAM.tgt);
@@ -91,7 +181,7 @@ S.tick = function tick() {
   }
   if (!flyBusy && !window.__LOCK_CAM && t >= S.INTRO && !S.userTook) {
     const want = S.ceoInspect ? 1 : 0;
-    S.ceoBlend += (want - S.ceoBlend) * 0.045;
+    S.ceoBlend += (want - S.ceoBlend) * (1 - Math.exp(-2.8 * dt));
     if (S.ceoBlend > 0.004 && !S.hbInspect) {
       S.controls.minDistance = 8;
       S.camHomeTgt.y = S.focusY != null ? S.focusY : S.TGT_Y;
@@ -104,7 +194,7 @@ S.tick = function tick() {
   // Skipped while a name-click fly is driving the camera.
   if (!flyBusy && !window.__LOCK_CAM && t >= S.INTRO && S.HB_POS && S.HB_TGT) {
     const wantHb = S.hbInspect ? 1 : 0;
-    S.hbBlend += (wantHb - S.hbBlend) * 0.07;
+    S.hbBlend += (wantHb - S.hbBlend) * (1 - Math.exp(-4.2 * dt));
     if (S.hbBlend > 0.004) {
       S.controls.minDistance = 5;
       S.camera.position.lerp(S.HB_POS, 0.085);
@@ -115,7 +205,7 @@ S.tick = function tick() {
   }
   if (S.setHbRoomView) S.setHbRoomView(!!(S.hbInspect || S.camFlyInspect === 'hb' || S.hbBlend > 0.05 || (S.cameraNearHb && S.cameraNearHb())));
   if (!flyBusy) {
-    const wantFov = window.__LOCK_CAM ? S.camera.fov : ((S.hbInspect || S.hbBlend > 0.15) ? 72 : 42);
+    const wantFov = window.__LOCK_CAM ? S.camera.fov : ((S.hbInspect || S.hbBlend > 0.15) ? 58 : 42);
     if (Math.abs(S.camera.fov - wantFov) > 0.05) {
       S.camera.fov += (wantFov - S.camera.fov) * 0.14;
       S.camera.updateProjectionMatrix();
@@ -126,6 +216,7 @@ S.tick = function tick() {
 
   S.typers.forEach(p => { p.armL.rotation.x = Math.sin(t * 10 + p.ph) * 0.25; p.armR.rotation.x = Math.cos(t * 10 + p.ph) * 0.25; p.head.rotation.y = Math.sin(t * 0.7 + p.ph) * 0.3; if (p.legL) { p.legL.rotation.x = Math.sin(t * 8 + p.ph) * 0.15; p.legR.rotation.x = Math.cos(t * 8 + p.ph) * 0.15; } });
   if (window.__streetGirls) S.updateStreetGirls(dt, t);
+  if (S.updateTrafficSignals) S.updateTrafficSignals(dt);
   S.cars.forEach(c => {
     if (c.route) {
       c.u = (c.u + dt * c.routeSpeed) % 1;
@@ -285,39 +376,48 @@ S.tick = function tick() {
   if (!window.__neonReady) window.__neonReady = S.commitNeon();
   if (!window.__PAUSE_LIFE) S.stepLife(window.__SIM_DT > 0 ? window.__SIM_DT : dt);
   S.updateScreens(dt);
+  if (S.updateAssetLOD) S.updateAssetLOD(nowMs);
 
-  // project labels — keep floor tags clear of top HUD (y > 90)
-  const zoomFloor = S.camFlyHold ? S.zoomFloor : null;
-  S.labels.forEach(l => {
-    l.obj.getWorldPosition(S.v); S.v.project(S.camera);
-    const x = (S.v.x * 0.5 + 0.5) * innerWidth, y = (-S.v.y * 0.5 + 0.5) * innerHeight;
-    const offFloor = zoomFloor && l.floor && l.floor !== zoomFloor;
-    l.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
-    l.el.style.display = offFloor || S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
-  });
-  const narrow = innerWidth < 720;
-  S.floorTags.forEach(({ f, el }, i) => {
-    S.v.set(S.FW / 2 + 2, (f.lv - 1) * S.FH + S.FH / 2, 0); S.tower.localToWorld(S.v); S.v.project(S.camera);
-    let x = (S.v.x * 0.5 + 0.5) * innerWidth + 12;
-    let y = (-S.v.y * 0.5 + 0.5) * innerHeight;
-    // keep clear of top HUD bar (~80px) and stack from top floor downward with min gap
-    const minY = (narrow ? 96 : 56) + (S.TOPLV - f.lv) * (narrow ? 30 : 34);
-    if (y < minY) y = minY;
-    if (y > innerHeight - 50) y = innerHeight - 50;
-    if (narrow) el.style.transform = `translate(${innerWidth - 8}px,${y}px) translate(-100%,-50%)`;
-    else el.style.transform = `translate(${Math.min(x, innerWidth - 280)}px,${y}px) translate(0,-50%)`;
-    el.style.display = S.v.z > 1 ? 'none' : '';
-  });
-  const hideSites = !!(S.camFlyHold && S.controls && S.controls.minDistance < 14);
-  if (S.siteTags) S.siteTags.forEach(l => {
-    l.getPos(S.v); S.v.project(S.camera);
-    const x = (S.v.x * 0.5 + 0.5) * innerWidth, y = (-S.v.y * 0.5 + 0.5) * innerHeight;
-    l.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
-    l.el.style.display = hideSites || S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
-  });
+  // DOM label projection is intentionally capped at 30 Hz. Scene animation and
+  // rendering remain full-rate; this reduces per-frame layout/style work.
+  if (!S.__lastLabelUpdate || nowMs - S.__lastLabelUpdate >= 1000 / 30) {
+    S.__lastLabelUpdate = nowMs;
+    // project labels — keep floor tags clear of top HUD (y > 90)
+    const zoomFloor = S.camFlyHold ? S.zoomFloor : null;
+    S.labels.forEach(l => {
+      l.obj.getWorldPosition(S.v); S.v.project(S.camera);
+      const x = (S.v.x * 0.5 + 0.5) * innerWidth, y = (-S.v.y * 0.5 + 0.5) * innerHeight;
+      const offFloor = zoomFloor && l.floor && l.floor !== zoomFloor;
+      l.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+      l.el.style.display = offFloor || S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
+    });
+    const narrow = innerWidth < 720;
+    S.floorTags.forEach(({ f, el }, i) => {
+      S.v.set(S.FW / 2 + 2, (f.lv - 1) * S.FH + S.FH / 2, 0); S.tower.localToWorld(S.v); S.v.project(S.camera);
+      let x = (S.v.x * 0.5 + 0.5) * innerWidth + 12;
+      let y = (-S.v.y * 0.5 + 0.5) * innerHeight;
+      // keep clear of top HUD bar (~80px) and stack from top floor downward with min gap
+      const minY = (narrow ? 96 : 56) + (S.TOPLV - f.lv) * (narrow ? 30 : 34);
+      if (y < minY) y = minY;
+      if (y > innerHeight - 50) y = innerHeight - 50;
+      if (narrow) el.style.transform = `translate(${innerWidth - 8}px,${y}px) translate(-100%,-50%)`;
+      else el.style.transform = `translate(${Math.min(x, innerWidth - 280)}px,${y}px) translate(0,-50%)`;
+      el.style.display = S.v.z > 1 ? 'none' : '';
+    });
+    const hideSites = !!(S.camFlyHold && S.controls && S.controls.minDistance < 14);
+    if (S.siteTags) S.siteTags.forEach(l => {
+      l.getPos(S.v); S.v.project(S.camera);
+      const x = (S.v.x * 0.5 + 0.5) * innerWidth, y = (-S.v.y * 0.5 + 0.5) * innerHeight;
+      l.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+      l.el.style.display = hideSites || S.v.z > 1 || x < 0 || x > innerWidth || y < 56 || y > innerHeight - 30 ? 'none' : '';
+    });
 
+  }
   S.observeQuality(t, frameMs);
+  // v21 QA telemetry: capture one complete composer frame, including all passes.
+  if (S.renderer && S.renderer.info && S.renderer.info.reset) S.renderer.info.reset();
   S.composer.render();
+  if (window.__AI_OFFICE_QA) window.__AI_OFFICE_QA.recordFrame(nowMs, frameMs, S.renderer.info);
   if (!S.bootHid) {
     S.bootHid = true;
     const boot = document.getElementById('boot');
@@ -326,7 +426,7 @@ S.tick = function tick() {
       setTimeout(() => boot.remove(), 480);
     }
   }
-  requestAnimationFrame(tick);
+  requestAnimationFrame(S.tick);
 }
 
 export function initCamera() {
@@ -364,6 +464,10 @@ S.TGT_Y = S.ROOF_Y * 0.45;
 S.controls.target.set(S.SITE_X + 2, S.TGT_Y + 9, S.SITE_Z - 4);
 
 S.controls.enableDamping = true;
+ S.controls.dampingFactor = 0.075;
+ S.controls.zoomSpeed = matchMedia('(pointer: coarse)').matches ? 0.72 : 0.9;
+ S.controls.rotateSpeed = matchMedia('(pointer: coarse)').matches ? 0.58 : 0.78;
+ S.controls.screenSpacePanning = false;
  S.controls.maxPolarAngle = Math.PI * 0.495;
 
 S.controls.minDistance = 22;
@@ -567,8 +671,8 @@ S.composer.addPass(new S.OutputPass());
 // Auto steps down only after measured frame time stays above budget.
 S.Q_TIERS = [
   { label: '高畫質', dpr: 1.5, shadow: true, map: 1024, soft: true, bloom: 0.5, coat: 1 },
-  { label: '均衡', dpr: 1.25, shadow: true, map: 1024, soft: false, bloom: 0.55, coat: 0.45 },
-  { label: '流暢', dpr: 1, shadow: true, map: 512, soft: false, bloom: 0.4, coat: 0 },
+  { label: '均衡', dpr: 1.15, shadow: true, map: 768, soft: false, bloom: 0.50, coat: 0.35 },
+  { label: '流暢', dpr: 0.9, shadow: false, map: 256, soft: false, bloom: 0.32, coat: 0 },
   { label: '流暢', dpr: 0.8, shadow: false, map: 256, soft: false, bloom: 0.35, coat: 0 },
 ];
 
@@ -576,7 +680,7 @@ S.qArg = new URLSearchParams(location.search).get('quality');
 
 S.qMode = (S.qArg === 'high' || S.qArg === 'smooth' || S.qArg === 'auto') ? S.qArg : 'auto';
 
-S.qTier = S.qMode === 'smooth' ? 2 : 0;
+S.qTier = S.qMode === 'smooth' ? 2 : (matchMedia('(pointer: coarse)').matches ? 1 : 0);
 
 S.qGaps = [];
 
@@ -584,7 +688,7 @@ S.qBtn = document.getElementById('qmode');
 
 if (S.qBtn) S.qBtn.addEventListener('click', () => {
   S.qMode = S.qMode === 'auto' ? 'high' : S.qMode === 'high' ? 'smooth' : 'auto';
-  S.qTier = S.qMode === 'high' ? 0 : S.qMode === 'smooth' ? 2 : 0;
+  S.qTier = S.qMode === 'high' ? 0 : S.qMode === 'smooth' ? 2 : (matchMedia('(pointer: coarse)').matches ? 1 : 0);
   S.qGaps = [];
   S.applyQuality();
 });
@@ -614,6 +718,46 @@ S.INTRO = 4.2;
 S.last = 0;
 
 S.qPrevMs = performance.now();
+
+ // Reversible scene-wide ambience preset. Geometry, neon emissives and the orange loop stay untouched.
+ S.mood = 'night';
+ S.setMood = function setMood(mode) {
+   const day = mode === 'day';
+   S.mood = day ? 'day' : 'night';
+   S.scene.background.set(day ? 0x8eabc4 : 0x0a0618);
+   if (S.skyDome && S.skyDome.material) S.skyDome.material.color.set(day ? 0x9eb8c8 : 0x12062a);
+   if (S.horizonBand && S.horizonBand.material) S.horizonBand.material.opacity = day ? 0.08 : 0.35;
+   if (S.skylineShell && S.skylineShell.material) S.skylineShell.material.color.set(day ? 0xc8d8e2 : 0xffffff);
+   if (S.scene.fog && S.scene.fog.color) {
+     S.scene.fog.color.set(day ? 0x9bb4c5 : 0x140828);
+     S.scene.fog.density = day ? 0.0018 : 0.0034;
+   }
+   if (S.moon) S.moon.intensity = day ? 1.05 : 0.4;
+   if (S.rimM) S.rimM.intensity = day ? 0.07 : 0.16;
+   if (S.rimC) S.rimC.intensity = day ? 0.09 : 0.2;
+   if (S.roomFill) S.roomFill.intensity = day ? 0.72 : 0.55;
+   if (S.hbFill) S.hbFill.intensity = day ? 0.72 : 0.62;
+   if (S.cityRim) S.cityRim.intensity = day ? 0.12 : 0.45;
+   if (S.cityRim2) S.cityRim2.intensity = day ? 0.14 : 0.4;
+   ['streetMag','streetCyan','streetYel','streetMag2','streetWide1','streetWide2','streetWide3'].forEach(k => {
+     if (S[k]) S[k].intensity = day ? 2.2 : ({streetMag:18,streetCyan:18,streetYel:10,streetMag2:12,streetWide1:14,streetWide2:14,streetWide3:10}[k]);
+   });
+   if (S.renderer) S.renderer.toneMappingExposure = day ? 1.12 : 1.0;
+   const b = document.getElementById('moodmode');
+   if (b) { b.textContent = day ? '☾ 夜景' : '☀ 日景'; b.setAttribute('aria-pressed', String(day)); }
+ };
+ const moodButton = document.getElementById('moodmode');
+ if (moodButton) moodButton.addEventListener('click', () => S.setMood(S.mood === 'night' ? 'day' : 'night'));
+
+ document.addEventListener('visibilitychange', () => {
+   if (!document.hidden) { S.last = S.clock.getElapsedTime(); S.qPrevMs = performance.now(); requestAnimationFrame(S.tick); }
+ });
+ window.addEventListener('resize', () => {
+   S.camera.aspect = innerWidth / innerHeight; S.camera.updateProjectionMatrix();
+   S.renderer.setSize(innerWidth, innerHeight); S.composer.setSize(innerWidth, innerHeight);
+   const tier = S.Q_TIERS[S.qTier], cap = Math.min(devicePixelRatio || 1, tier.dpr);
+   S.bloomPass.setSize(Math.max(2, innerWidth * cap * tier.bloom), Math.max(2, innerHeight * cap * tier.bloom));
+ });
 }
 
 

@@ -747,7 +747,7 @@ S.raceCar = function raceCar(accent = 0x00f0ff) {
 
 
 S.loadHovercars = function loadHovercars() {
-  S.gltfLoader.load(S.HOVER_GLB, (gltf) => {
+  S.loadGltfQueued(S.HOVER_GLB, (gltf) => {
     const src = gltf.scene;
     src.updateMatrixWorld(true);
     const box = new S.THREE.Box3().setFromObject(src);
@@ -780,7 +780,7 @@ S.loadHovercars = function loadHovercars() {
 S.loadDinerVariant = function loadDinerVariant(name) {
   if (!S.dinerVariantCache[name]) {
     S.dinerVariantCache[name] = new Promise((resolve, reject) => {
-      S.gltfLoader.load('assets/signs/cyberpunk-diner-sign-' + name + '.glb', gltf => resolve(gltf.scene), undefined, reject);
+      S.loadGltfQueued('assets/signs/cyberpunk-diner-sign-' + name + '.glb', gltf => resolve(gltf.scene), undefined, reject);
     });
   }
   return S.dinerVariantCache[name];
@@ -853,6 +853,23 @@ S.whenCityReady = function whenCityReady() {
 }
 
 
+// Low-cost traffic-light cycle. Each signal has a staggered phase so the
+// street does not look like every junction is synchronised to one timer.
+S.updateTrafficSignals = function updateTrafficSignals(dt) {
+  if (!S.trafficSignalCycles || !S.trafficSignalCycles.length) return;
+  const cycleLength = 14;
+  for (const signal of S.trafficSignalCycles) {
+    signal.elapsed = (signal.elapsed + Math.max(0, Math.min(dt || 0, 0.1))) % cycleLength;
+    const t = (signal.elapsed + signal.offset) % cycleLength;
+    const active = t < 7 ? 2 : (t < 8.2 ? 1 : 0); // green, amber, red
+    signal.lamps.forEach((lamp, i) => {
+      const on = i === active;
+      lamp.mat.emissiveIntensity = on ? lamp.base : 0.12;
+      lamp.mat.color.setHex(on ? 0xffffff : 0x33383e);
+    });
+  }
+};
+
 S.updateStreetGirls = function updateStreetGirls(dt) {
   if (window.__sidewalkLoop && S.streetGirls[0] && S.streetGirls[0].route !== window.__sidewalkLoop) {
     const route = window.__sidewalkLoop;
@@ -912,7 +929,7 @@ S.tintGirl = function tintGirl(model, hairShift, bodyLift) {
 
 
 S.loadStreetGirls = function loadStreetGirls() {
-  S.gltfLoader.load('assets/props/cyberpunk-girl/cyberpunk-girl.glb', (gltf) => {
+  S.loadGltfQueued('assets/props/cyberpunk-girl/cyberpunk-girl.glb', (gltf) => {
     const src = gltf.scene;
     src.traverse(o => {
       if (o.name === 'StreetWear') o.visible = false;
@@ -979,7 +996,7 @@ S.CYBER_DESK_TOP = 0.75;
 S.CYBER_SCREEN = { w: 0.76, h: 0.33, lift: 0.12 };
 
 S.loadCyberDesk = function loadCyberDesk() {
-  S.gltfLoader.load('assets/props/cyberpunk-desk/cyberpunk-desk.glb', (gltf) => {
+  S.loadGltfQueued('assets/props/cyberpunk-desk/cyberpunk-desk.glb', (gltf) => {
     const src = gltf.scene;
     S.dropStrayDeskParts(src);
     src.updateMatrixWorld(true);
@@ -1063,7 +1080,7 @@ S.loadCyberDesk = function loadCyberDesk() {
 
 
 S.loadStreetProps = function loadStreetProps() {
-  S.gltfLoader.load('assets/props/cyberpunk-assets/cyberpunk-assets.glb', (gltf) => {
+  S.loadGltfQueued('assets/props/cyberpunk-assets/cyberpunk-assets.glb', (gltf) => {
     const src = gltf.scene;
     const take = (name) => {
       const n = src.getObjectByName(name);
@@ -1622,6 +1639,252 @@ S.dressLane = function dressLane(lane) {
     mesh.userData.laneRoad = true;
     S.scene.add(mesh);
   });
+
+  // Give the inner district proper pedestrian edges. Sidewalk segments are
+  // clipped against the same building-clearance test used for the roads.
+  const sidewalkMat = new S.THREE.MeshStandardMaterial({
+    map: S.pavingMap(), color: 0xffffff, roughness: 0.94, metalness: 0.01,
+  });
+  const sidewalkRuns = [];
+  for (const pts of runs) {
+    for (const side of [-1, 1]) {
+      let edgeRun = [];
+      const flush = () => {
+        if (edgeRun.length > 1) sidewalkRuns.push(edgeRun);
+        edgeRun = [];
+      };
+      for (const p of pts) {
+        const x = p.x + p.px * 3.35 * side;
+        const z = p.z + p.pz * 3.35 * side;
+        const clear = open(x + p.px * 0.82, z + p.pz * 0.82) &&
+          open(x - p.px * 0.82, z - p.pz * 0.82);
+        if (clear) edgeRun.push({ ...p, x, z, side });
+        else flush();
+      }
+      flush();
+    }
+  }
+  sidewalkRuns.forEach(pts => {
+    const walk = new S.THREE.Mesh(S.roadRibbon(pts, 0.82, () => 0.105), sidewalkMat);
+    walk.userData.planRoad = 'walk';
+    walk.userData.laneRoad = true;
+    S.scene.add(walk);
+  });
+
+  // Public-realm details: small planted pockets, benches and transit stops.
+  // Place them on the building-side edge of the pavement, not in the walking line.
+  const streetDetail = new S.THREE.Group();
+  streetDetail.name = 'street-public-realm-details';
+  S.scene.add(streetDetail);
+  const planterMat = new S.THREE.MeshStandardMaterial({ color: 0x26313a, roughness: 0.86, metalness: 0.18 });
+  const soilMat = new S.THREE.MeshStandardMaterial({ color: 0x29251f, roughness: 1 });
+  const woodMat = new S.THREE.MeshStandardMaterial({ color: 0x59443b, roughness: 0.9 });
+  const steelMat = new S.THREE.MeshStandardMaterial({ color: 0x252d38, roughness: 0.48, metalness: 0.72 });
+  const leafMats = [0x24594f, 0x326b58, 0x426b50].map(c => new S.THREE.MeshStandardMaterial({ color: c, roughness: 0.92 }));
+  const neonCyan = S.E(0x39f3ff, 1.15);
+  const detailBox = new S.THREE.BoxGeometry(1, 1, 1);
+  const detailCyl = new S.THREE.CylinderGeometry(0.07, 0.09, 1, 6);
+  const detailSphere = new S.THREE.IcosahedronGeometry(0.62, 0);
+  const addDetail = (geo, mat, x, y, z, sx, sy, sz, yaw = 0) => {
+    const m = new S.THREE.Mesh(geo, mat);
+    m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.y = yaw;
+    m.castShadow = false; m.receiveShadow = false; m.userData.laneRoad = true;
+    streetDetail.add(m); return m;
+  };
+  let planterCount = 0, benchCount = 0, stopCount = 0;
+  sidewalkRuns.forEach((pts, runIndex) => {
+    // A restrained cadence avoids turning every pavement into an obstacle course.
+    for (let i = 18; i < pts.length; i += 34) {
+      const p = pts[i];
+      const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
+      const x = p.x + nx * 1.15, z = p.z + nz * 1.15;
+      if (!open(x, z) || planterCount >= 18) continue;
+      const yaw = Math.atan2(p.tx, p.tz);
+      addDetail(detailBox, planterMat, x, 0.34, z, 1.35, 0.58, 0.78, yaw);
+      addDetail(detailBox, soilMat, x, 0.64, z, 1.18, 0.06, 0.62, yaw);
+      addDetail(detailCyl, woodMat, x, 1.12, z, 0.72, 0.95, 0.72, yaw);
+      addDetail(detailSphere, leafMats[planterCount % leafMats.length], x, 1.95, z, 1.15, 1.25, 1.05, yaw);
+      planterCount++;
+    }
+    for (let i = 42; i < pts.length; i += 67) {
+      const p = pts[i];
+      const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
+      const x = p.x + nx * 1.0, z = p.z + nz * 1.0;
+      if (!open(x, z) || benchCount >= 10) continue;
+      const yaw = Math.atan2(p.tx, p.tz);
+      addDetail(detailBox, woodMat, x, 0.62, z, 1.8, 0.16, 0.58, yaw);
+      for (const along of [-0.68, 0.68]) {
+        const lx = x + Math.cos(yaw) * along, lz = z - Math.sin(yaw) * along;
+        addDetail(detailBox, steelMat, lx, 0.34, lz, 0.12, 0.58, 0.48, yaw);
+      }
+      addDetail(detailBox, steelMat, x, 0.94, z - nz * 0.28, 1.8, 0.52, 0.1, yaw);
+      benchCount++;
+    }
+    if (runIndex % 3 === 1 && pts.length > 100 && stopCount < 3) {
+      const p = pts[Math.floor(pts.length * 0.62)];
+      const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
+      const x = p.x + nx * 1.2, z = p.z + nz * 1.2;
+      if (!open(x, z) || !open(x + nx * 1.0, z + nz * 1.0)) return;
+      const yaw = Math.atan2(p.tx, p.tz);
+      // Open-sided compact shelter: roof, rear panel, two posts and a bench.
+      addDetail(detailBox, steelMat, x, 2.45, z, 2.8, 0.16, 1.25, yaw);
+      addDetail(detailBox, steelMat, x, 1.28, z - nz * 0.55, 2.65, 1.95, 0.08, yaw);
+      for (const along of [-1.28, 1.28]) {
+        const lx = x + Math.cos(yaw) * along, lz = z - Math.sin(yaw) * along;
+        addDetail(detailBox, steelMat, lx, 1.2, lz, 0.09, 2.4, 0.09, yaw);
+      }
+      addDetail(detailBox, woodMat, x, 0.62, z + nz * 0.25, 1.75, 0.14, 0.48, yaw);
+      addDetail(detailBox, neonCyan, x, 2.18, z + nz * 0.64, 1.05, 0.28, 0.045, yaw);
+      stopCount++;
+    }
+  });
+
+  // Zebra crossings at the ends of longer lane runs, kept clear of the tower core.
+  let crossingCount = 0;
+  const crossingMat = new S.THREE.MeshBasicMaterial({ color: 0xdce5ee, toneMapped: false });
+  for (const pts of runs) {
+    if (pts.length < 70 || crossingCount >= 4) continue;
+    const p = pts[Math.floor(pts.length * 0.18)];
+    if (Math.hypot(p.x, p.z) < 20) continue;
+    const yaw = Math.atan2(p.tx, p.tz);
+    for (let k = -3; k <= 3; k++) {
+      const x = p.x + p.px * k * 0.62, z = p.z + p.pz * k * 0.62;
+      addDetail(detailBox, crossingMat, x, 0.13, z, 0.34, 0.025, 2.1, yaw);
+    }
+    crossingCount++;
+  }
+  // Small city-infrastructure pass: parking bays, traffic signals, wayfinding,
+  // phone kiosks and waste/recycling points. All are low-poly, non-shadowing
+  // and placed only where the existing street/building clearance test allows.
+  const signFaceMat = new S.THREE.MeshStandardMaterial({ color: 0x173c48, emissive: 0x08202a, emissiveIntensity: 0.65, roughness: 0.5, metalness: 0.25 });
+  const signalDark = new S.THREE.MeshStandardMaterial({ color: 0x10151d, roughness: 0.55, metalness: 0.55 });
+  const signalRed = S.E(0xff334d, 1.8), signalAmber = S.E(0xffbd42, 1.5), signalGreen = S.E(0x48f2a0, 1.5);
+  const glassMat = new S.THREE.MeshStandardMaterial({ color: 0x7acbd4, transparent: true, opacity: 0.18, roughness: 0.12, metalness: 0.25, depthWrite: false });
+  const binBlue = new S.THREE.MeshStandardMaterial({ color: 0x174c78, roughness: 0.7, metalness: 0.2 });
+  const binGreen = new S.THREE.MeshStandardMaterial({ color: 0x27634d, roughness: 0.7, metalness: 0.2 });
+  const whiteMark = new S.THREE.MeshBasicMaterial({ color: 0xe5e8e8, toneMapped: false });
+  let parkingBays = 0, trafficSignals = 0, wayfindingSigns = 0, phoneKiosks = 0, wastePoints = 0;
+  S.trafficSignalCycles = [];
+
+  // Parallel curbside parking pockets. Thin markings stay inside the existing
+  // road ribbon and do not create parked vehicles that could obstruct traffic.
+  for (const pts of runs) {
+    if (pts.length < 58 || parkingBays >= 8) continue;
+    const p = pts[Math.floor(pts.length * 0.72)];
+    if (Math.hypot(p.x, p.z) < 24) continue;
+    const yaw = Math.atan2(p.tx, p.tz);
+    const side = parkingBays % 2 ? -1 : 1;
+    const cx = p.x + p.px * 0.95 * side, cz = p.z + p.pz * 0.95 * side;
+    // two end caps and a short centre divider, visually reading as one bay
+    for (const along of [-2.2, 2.2]) {
+      const bx = cx + p.tx * along, bz = cz + p.tz * along;
+      addDetail(detailBox, whiteMark, bx, 0.125, bz, 0.11, 0.025, 1.35, yaw);
+    }
+    addDetail(detailBox, whiteMark, cx, 0.125, cz, 4.4, 0.025, 0.08, yaw);
+    parkingBays++;
+  }
+
+  // Traffic lights and street-name blades are paired with longer marked
+  // crossings, rather than scattered randomly across the map.
+  for (const pts of runs) {
+    if (pts.length < 70 || trafficSignals >= 3) continue;
+    const p = pts[Math.floor(pts.length * 0.18)];
+    if (Math.hypot(p.x, p.z) < 20) continue;
+    const yaw = Math.atan2(p.tx, p.tz);
+    const side = trafficSignals % 2 ? -1 : 1;
+    const x = p.x + p.px * 4.15 * side, z = p.z + p.pz * 4.15 * side;
+    if (!open(x, z)) continue;
+    addDetail(detailCyl, steelMat, x, 1.9, z, 0.16, 3.8, 0.16, yaw);
+    addDetail(detailBox, signalDark, x, 3.15, z, 0.48, 1.05, 0.34, yaw);
+    const lamps = [signalRed, signalAmber, signalGreen].map((base, k) => {
+      const mat = base.clone();
+      const mesh = addDetail(new S.THREE.SphereGeometry(0.13, 8, 6), mat, x, 3.48 - k * 0.32, z + 0.19, 1, 1, 0.5, yaw);
+      return { mesh, mat, base: base.emissiveIntensity };
+    });
+    S.trafficSignalCycles.push({ lamps, offset: trafficSignals * 4.7, elapsed: 0 });
+    trafficSignals++;
+  }
+
+  sidewalkRuns.forEach((pts, runIndex) => {
+    // One compact wayfinding blade per suitable long sidewalk run.
+    if (pts.length > 85 && wayfindingSigns < 5) {
+      const p = pts[Math.floor(pts.length * 0.38)];
+      const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
+      const x = p.x + nx * 1.05, z = p.z + nz * 1.05;
+      if (open(x, z)) {
+        const yaw = Math.atan2(p.tx, p.tz);
+        addDetail(detailCyl, steelMat, x, 1.45, z, 0.12, 2.9, 0.12, yaw);
+        addDetail(detailBox, signFaceMat, x, 2.55, z, 1.45, 0.55, 0.12, yaw);
+        addDetail(detailBox, neonCyan, x, 2.55, z + 0.075, 0.92, 0.035, 0.025, yaw);
+        wayfindingSigns++;
+      }
+    }
+
+    // Glass phone kiosk: a recognisable enclosed booth with a roof cap,
+    // door seam and a small cyan terminal, placed away from the clear walk line.
+    if (runIndex % 4 === 2 && pts.length > 95 && phoneKiosks < 2) {
+      const p = pts[Math.floor(pts.length * 0.53)];
+      const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
+      const x = p.x + nx * 1.25, z = p.z + nz * 1.25;
+      if (open(x, z) && open(x + nx * 0.75, z + nz * 0.75)) {
+        const yaw = Math.atan2(p.tx, p.tz);
+        addDetail(detailBox, steelMat, x, 1.45, z, 1.25, 2.9, 1.05, yaw);
+        addDetail(detailBox, glassMat, x, 1.48, z + nz * 0.54, 0.98, 2.45, 0.035, yaw);
+        addDetail(detailBox, glassMat, x + nx * 0.62, 1.48, z, 0.035, 2.45, 0.82, yaw);
+        addDetail(detailBox, signFaceMat, x, 2.96, z, 1.32, 0.16, 1.12, yaw);
+        addDetail(detailBox, neonCyan, x, 1.55, z - nz * 0.48, 0.22, 0.42, 0.05, yaw);
+        phoneKiosks++;
+      }
+    }
+
+    // Paired recycling and general-waste bins near selected transit nodes.
+    if (runIndex % 3 === 0 && pts.length > 75 && wastePoints < 4) {
+      const p = pts[Math.floor(pts.length * 0.78)];
+      const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
+      const x = p.x + nx * 1.1, z = p.z + nz * 1.1;
+      if (open(x, z) && open(x + p.tx * 0.72, z + p.tz * 0.72)) {
+        const yaw = Math.atan2(p.tx, p.tz);
+        addDetail(detailBox, binBlue, x - p.tx * 0.34, 0.52, z - p.tz * 0.34, 0.52, 1.04, 0.52, yaw);
+        addDetail(detailBox, binGreen, x + p.tx * 0.34, 0.52, z + p.tz * 0.34, 0.52, 1.04, 0.52, yaw);
+        addDetail(detailBox, steelMat, x - p.tx * 0.34, 1.06, z - p.tz * 0.34, 0.55, 0.08, 0.55, yaw);
+        addDetail(detailBox, steelMat, x + p.tx * 0.34, 1.06, z + p.tz * 0.34, 0.55, 0.08, 0.55, yaw);
+        wastePoints++;
+      }
+    }
+  });
+  console.info('[street infrastructure] parking', parkingBays, 'signals', trafficSignals, 'wayfinding', wayfindingSigns, 'phone kiosks', phoneKiosks, 'waste points', wastePoints);
+
+  console.info('[public realm] planters', planterCount, 'benches', benchCount, 'bus stops', stopCount, 'crossings', crossingCount);
+
+  // Compact non-shadow-casting street lamps add scale cues without adding
+  // point lights or expensive shadow work to the already dense city.
+  const lampPoleMat = new S.THREE.MeshStandardMaterial({ color: 0x171d27, metalness: 0.72, roughness: 0.38 });
+  const lampHeadMats = [S.E(0x39f3ff, 2.1), S.E(0xff2a6d, 1.8)];
+  let lampIndex = 0;
+  for (const pts of runs) {
+    for (let i = 5; i < pts.length; i += 11) {
+      const p = pts[i];
+      const side = ((lampIndex++) % 2) ? 1 : -1;
+      const x = p.x + p.px * 4.45 * side;
+      const z = p.z + p.pz * 4.45 * side;
+      if (!open(x, z)) continue;
+      const pole = new S.THREE.Mesh(new S.THREE.CylinderGeometry(0.055, 0.085, 3.5, 6), lampPoleMat);
+      pole.position.set(x, 1.85, z);
+      pole.castShadow = false;
+      pole.userData.laneRoad = true;
+      S.scene.add(pole);
+      const arm = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.58, 0.07, 0.07), lampPoleMat);
+      arm.position.set(x - p.px * 0.24, 3.52, z - p.pz * 0.24);
+      arm.rotation.y = Math.atan2(p.tx, p.tz);
+      arm.userData.laneRoad = true;
+      S.scene.add(arm);
+      const head = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.34, 0.09, 0.22), lampHeadMats[lampIndex % 2]);
+      head.position.set(x - p.px * 0.48, 3.48, z - p.pz * 0.48);
+      head.userData.laneRoad = true;
+      S.scene.add(head);
+    }
+  }
+
   const dashes = [], curbs = [], stripes = [], props = [];
   runs.forEach(pts => {
     pts.forEach((p, i) => {
@@ -1850,7 +2113,7 @@ S.addStreetLights = function addStreetLights(spots) {
 
 
 S.loadCyberCity = function loadCyberCity() {
-  S.gltfLoader.load('assets/city/cyberpunk-city.glb', (gltf) => {
+  S.loadGltfQueued('assets/city/cyberpunk-city.glb', (gltf) => {
     const city = gltf.scene;
     city.name = 'cyber-city';
     city.scale.setScalar(S.CITY_SCALE);
@@ -1874,6 +2137,8 @@ S.loadCyberCity = function loadCyberCity() {
     });
     S.scene.add(city);
     city.updateMatrixWorld(true);
+    const lodCount = S.registerAssetLOD(city, 'city');
+    console.info('[asset LOD] city detail meshes', lodCount);
     S.darkenCityGround(city);
     window.__city = city;
     if (window.__streets) S.addStreetLights(window.__streets.lights || []);
@@ -2014,6 +2279,7 @@ S.dressCityFacades = function dressCityFacades(city) {
   const winColors = [0x7ef6ff, 0xff4d88, 0xf0d078, 0xd8fff4, 0x9ecbff, 0xff9ec4];
   const windows = [], frames = [], awnings = [], acs = [], trims = [], balconies = [], rails = [];
   const pipes = [], vents = [], escapes = [], boards = [], holos = [], ledges = [], bands = [];
+  const shopSigns = [], shopDoors = [], shopDoorFrames = [], shopDoorLights = [];
   const placed = new Set();
   const back = new S.THREE.Vector3();
   faces.forEach((f, i) => {
@@ -2040,6 +2306,7 @@ S.dressCityFacades = function dressCityFacades(city) {
       rows++;
       if (!f.anchor || rows === 3) f.anchor = { x: hp.x, y: hp.y, z: hp.z };
       const shop = py < 4.15;
+      if (shop && !f.shopAnchor) f.shopAnchor = { x: hp.x, y: hp.y, z: hp.z };
       const oxs = shop ? [0] : [-0.76, 0.04, 0.84];
       oxs.forEach(ox => {
         if (windows.length > 1500) return;
@@ -2089,6 +2356,20 @@ S.dressCityFacades = function dressCityFacades(city) {
       }
     }
     f.rows = rows;
+    // Ground-floor storefront kit: anchored to the sampled wall plane, not guessed building bounds.
+    // This keeps entrances and illuminated fascia aligned to irregular GLB facades.
+    if (f.shopAnchor && shopSigns.length < 54) {
+      const a = f.shopAnchor;
+      const tangent = { x: -dir.z, z: dir.x };
+      const side = (i % 2) ? 1 : -1;
+      const doorX = a.x + dir.x * 0.13 + tangent.x * side * 1.48;
+      const doorZ = a.z + dir.z * 0.13 + tangent.z * side * 1.48;
+      const doorY = Math.max(1.12, a.y - 0.72);
+      shopDoorFrames.push({ x: doorX, y: doorY, z: doorZ, nx: dir.x, nz: dir.z, sx: 1.02, sy: 2.18, sz: 0.09 });
+      shopDoors.push({ x: doorX + dir.x * 0.055, y: doorY, z: doorZ + dir.z * 0.055, nx: dir.x, nz: dir.z, sx: 0.78, sy: 1.94, sz: 0.055, color: (i % 3) ? 0x17303b : 0x302033 });
+      shopSigns.push({ x: a.x + dir.x * 0.16, y: a.y + 1.03, z: a.z + dir.z * 0.16, nx: dir.x, nz: dir.z, sx: 2.25, sy: 0.42, sz: 0.12, color: (i % 2) ? 0xff2a6d : 0x39f3ff });
+      shopDoorLights.push({ x: doorX + tangent.x * 0.62 + dir.x * 0.12, y: doorY + 0.15, z: doorZ + tangent.z * 0.62 + dir.z * 0.12, nx: dir.x, nz: dir.z, color: (i % 2) ? 0x39f3ff : 0xff2a6d });
+    }
   });
   function spawn(list, geo, mat, place) {
     if (!list.length) return;
@@ -2156,6 +2437,38 @@ S.dressCityFacades = function dressCityFacades(city) {
   spawn(holos, unit, new S.THREE.MeshBasicMaterial({
     color: 0xffffff, transparent: true, opacity: 0.82, blending: S.THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   }), (item) => { faceOf(item); dummy.scale.set(1.7, 0.95, 0.04); });
+  // Distinct shop entrances and illuminated fascia add readable street-level scale.
+  spawn(shopDoorFrames, unit, new S.THREE.MeshStandardMaterial({ color: 0x101722, metalness: 0.72, roughness: 0.34 }), faceOf);
+  spawn(shopDoors, unit, new S.THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.38, roughness: 0.18, transparent: true, opacity: 0.88 }), (item) => {
+    faceOf(item); dummy.scale.set(item.sx, item.sy, item.sz);
+  });
+  spawn(shopSigns, unit, new S.THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x162b3a, emissiveIntensity: 1.0, metalness: 0.42, roughness: 0.3 }), (item) => {
+    faceOf(item); dummy.scale.set(item.sx, item.sy, item.sz);
+  });
+  spawn(shopDoorLights, unit, new S.THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), (item) => {
+    dir.set(item.nx, 0, item.nz).normalize(); q.setFromUnitVectors(up, dir); dummy.quaternion.copy(q);
+    dummy.position.set(item.x, item.y, item.z); dummy.scale.set(0.07, 1.65, 0.07);
+  });
+  // A handful of shopfronts receive tiny interior display counters and
+  // illuminated shelves set behind the glass door plane, giving the street
+  // readable depth without turning every facade into a costly room build.
+  const interiorCounterMat = new S.THREE.MeshStandardMaterial({ color: 0x252d39, roughness: 0.42, metalness: 0.42 });
+  const interiorShelfMat = new S.THREE.MeshStandardMaterial({ color: 0x3b4654, roughness: 0.58, metalness: 0.28 });
+  const interiorGlowMats = [S.E(0x39f3ff, 1.4), S.E(0xff4d88, 1.25), S.E(0xf4c96b, 1.1)];
+  shopDoors.filter((_, i) => i % 3 === 0).slice(0, 12).forEach((item, i) => {
+    const yaw = Math.atan2(item.nx, item.nz);
+    const ix = item.x - item.nx * 0.48, iz = item.z - item.nz * 0.48;
+    const group = new S.THREE.Group();
+    const counter = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.72, 0.12, 0.32), interiorCounterMat);
+    counter.position.set(0, 0.62, 0); group.add(counter);
+    const shelf = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.66, 0.055, 0.24), interiorShelfMat);
+    shelf.position.set(0, 1.08, -0.08); group.add(shelf);
+    const display = new S.THREE.Mesh(new S.THREE.BoxGeometry(0.38, 0.28, 0.035), interiorGlowMats[i % interiorGlowMats.length]);
+    display.position.set(0, 1.38, -0.13); group.add(display);
+    group.position.set(ix, 0, iz); group.rotation.y = yaw;
+    group.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+    S.scene.add(group);
+  });
   const clutter = roofs.slice(0, 72);
   const tanks = [], antennas = [], dishes = [], fans = [];
   clutter.forEach((r, i) => {
@@ -2207,14 +2520,14 @@ S.dressCityFacades = function dressCityFacades(city) {
       tgt: [best.look.x, best.look.y, best.look.z],
     };
   }
-  console.info('[facades]', faces.length, 'walls', windows.length, 'windows', awnings.length, 'awnings', roofs.length, 'roofs', best && best.f);
+  console.info('[facades]', faces.length, 'walls', windows.length, 'windows', awnings.length, 'awnings', roofs.length, 'roofs', 'storefronts', shopSigns.length, 'doors', shopDoors.length, best && best.f);
   window.__facadesReady = true;
   }
   stepFacades();
 }
 
 S.loadAtomTower = function loadAtomTower() {
-  S.gltfLoader.load('assets/city/atom-skyscraper.glb', (gltf) => {
+  S.loadGltfQueued('assets/city/atom-skyscraper.glb', (gltf) => {
     const atom = gltf.scene;
     atom.name = 'atom-tower';
     // The northeast lot is a 6.6 m square. Height is the H tower crown, a bit taller.
@@ -2234,6 +2547,9 @@ S.loadAtomTower = function loadAtomTower() {
       o.receiveShadow = true;
     });
     S.scene.add(atom);
+    atom.updateMatrixWorld(true);
+    const lodCount = S.registerAssetLOD(atom, 'landmark');
+    console.info('[asset LOD] ATOM detail meshes', lodCount);
     const cover = () => {
       if (!window.__city) return;
       window.__city.updateMatrixWorld(true);
@@ -2313,7 +2629,7 @@ S.groundOnY = function groundOnY(obj) {
 
 S.loadGltf = function loadGltf(base, name) {
   return new Promise((resolve, reject) => {
-    S.gltfLoader.load(S.glbUrl(base + name), gltf => resolve(gltf.scene), undefined, reject);
+    S.loadGltfQueued(S.glbUrl(base + name), gltf => resolve(gltf.scene), undefined, reject);
   });
 }
 
@@ -2325,19 +2641,19 @@ export function initCitySky() {
     new S.THREE.CylinderGeometry(380, 380, 520, 96, 1, true),
     new S.THREE.MeshBasicMaterial({ map: S.texSkyline, side: S.THREE.BackSide, fog: false, toneMapped: false })
   );
-  sky.position.y = 40; S.scene.add(sky);
+  sky.position.y = 40; S.scene.add(sky); S.skylineShell = sky;
 }
 
 // purple/cyan night dome (not pure black)
 { const dome = new S.THREE.Mesh(
     new S.THREE.SphereGeometry(420, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.55),
     new S.THREE.MeshBasicMaterial({ color: 0x12062a, side: S.THREE.BackSide, fog: false })
-  ); S.scene.add(dome);
+  ); S.scene.add(dome); S.skyDome = dome;
   // horizon glow band
   const band = new S.THREE.Mesh(
     new S.THREE.CylinderGeometry(310, 310, 28, 64, 1, true),
     new S.THREE.MeshBasicMaterial({ color: 0x4a1a7a, side: S.THREE.BackSide, transparent: true, opacity: 0.35, fog: false, blending: S.THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
-  ); band.position.y = 18; S.scene.add(band);
+  ); band.position.y = 18; S.scene.add(band); S.horizonBand = band;
 }
 
 
@@ -2805,6 +3121,128 @@ S.dracoLoader = new S.DRACOLoader();
 S.dracoLoader.setDecoderPath('assets/vehicles/draco/');
 
 S.gltfLoader.setDRACOLoader(S.dracoLoader);
+
+// Prioritized GLB streaming: cap simultaneous downloads/decodes, let the
+// essential city shell and named office agents load before decorative assets.
+S.__assetQueue = [];
+S.__assetInFlight = 0;
+S.__assetSequence = 0;
+S.__assetLimit = matchMedia('(pointer: coarse)').matches ? 2 : 3;
+S.__assetPriority = url => {
+  const u = String(url);
+  if (/cyberpunk-city\.glb|atom-skyscraper\.glb|assets\/characters\//i.test(u)) return 0;
+  if (/hovercar|cyberpunk-desk|cyberpunk-assets|cyberpunk-girl/i.test(u)) return 1;
+  if (/models\/runtime\/(city|cars)\//i.test(u)) return 2;
+  if (/cyberpunk-diner-sign|assets\/signs\//i.test(u)) return 4;
+  return 3;
+};
+S.__pumpAssetQueue = () => {
+  while (S.__assetInFlight < S.__assetLimit && S.__assetQueue.length) {
+    const job = S.__assetQueue.shift();
+    S.__assetInFlight++;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      S.__assetInFlight--;
+      S.__pumpAssetQueue();
+    };
+    try {
+      S.gltfLoader.load(job.url, gltf => {
+        try { job.onLoad && job.onLoad(gltf); }
+        finally { finish(); }
+      }, event => {
+        if (job.onProgress) job.onProgress(event);
+      }, error => {
+        try {
+          if (job.onError) job.onError(error);
+          else console.warn('[asset] failed', job.url, error);
+        } finally { finish(); }
+      });
+    } catch (error) {
+      try {
+        if (job.onError) job.onError(error);
+        else console.warn('[asset] failed', job.url, error);
+      } finally { finish(); }
+    }
+  }
+};
+S.loadGltfQueued = (url, onLoad, onProgress, onError) => {
+  const job = { url, onLoad, onProgress, onError, priority: S.__assetPriority(url), order: S.__assetSequence++ };
+  S.__assetQueue.push(job);
+  S.__assetQueue.sort((a, b) => a.priority - b.priority || a.order - b.order);
+  // Defer pumping one microtask so all startup requests can be prioritised together.
+  if (!S.__assetPumpScheduled) {
+    S.__assetPumpScheduled = true;
+    Promise.resolve().then(() => {
+      S.__assetPumpScheduled = false;
+      S.__pumpAssetQueue();
+    });
+  }
+  return { abort() { const i = S.__assetQueue.indexOf(job); if (i >= 0) S.__assetQueue.splice(i, 1); } };
+};
+window.__assetStreaming = {
+  get queued() { return S.__assetQueue.length; },
+  get active() { return S.__assetInFlight; },
+  get concurrency() { return S.__assetLimit; },
+};
+
+// v20 distance LOD: retain full-size architecture, but stop submitting tiny
+// static GLB details when they are too small to contribute at the current view.
+// This is visibility LOD (not replacement geometry); original assets stay intact.
+S.__lodItems = [];
+S.__lodLastUpdate = 0;
+S.registerAssetLOD = (root, profile = 'city') => {
+  if (!root) return 0;
+  root.updateMatrixWorld(true);
+  let added = 0;
+  root.traverse(o => {
+    if (!o.isMesh || o.isSkinnedMesh || !o.geometry) return;
+    const geo = o.geometry;
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    const radius = geo.boundingSphere ? geo.boundingSphere.radius : 0;
+    if (!Number.isFinite(radius) || radius <= 0) return;
+    const worldScale = o.getWorldScale(new S.THREE.Vector3());
+    const worldRadius = radius * Math.max(worldScale.x, worldScale.y, worldScale.z);
+    // Keep the city shell and large landmarks. Only small static details enter LOD.
+    if (!Number.isFinite(worldRadius) || worldRadius > 2.6) { o.frustumCulled = true; return; }
+    o.frustumCulled = true;
+    const base = profile === 'landmark' ? 1.35 : 1;
+    const near = (worldRadius < 0.32 ? 105 : worldRadius < 0.8 ? 155 : 205) * base;
+    S.__lodItems.push({ object: o, near, far: near * 1.22, profile, baseVisible: o.visible });
+    added++;
+  });
+  return added;
+};
+S.updateAssetLOD = (nowMs = performance.now()) => {
+  if (window.__AI_OFFICE_QA && window.__AI_OFFICE_QA.lodEnabled === false) {
+    let restored = 0;
+    for (const item of S.__lodItems) {
+      const o = item.object;
+      if (o && o.parent && o.userData.__lodHidden) { o.visible = item.baseVisible; o.userData.__lodHidden = false; restored++; }
+    }
+    window.__assetLOD = { tracked: S.__lodItems.length, hidden: 0, restored, enabled: false, updatedAt: nowMs };
+    return;
+  }
+  if (!S.camera || nowMs - S.__lodLastUpdate < 450) return;
+  S.__lodLastUpdate = nowMs;
+  const cam = S.camera.position;
+  let hidden = 0;
+  for (const item of S.__lodItems) {
+    const o = item.object;
+    if (!o || !o.parent) continue;
+    const p = o.getWorldPosition(S.__lodWorldPos || (S.__lodWorldPos = new S.THREE.Vector3()));
+    const d = p.distanceTo(cam);
+    const was = o.userData.__lodHidden === true;
+    const hide = was ? d > item.near : d > item.far;
+    if (hide !== was) {
+      o.visible = hide ? false : item.baseVisible;
+      o.userData.__lodHidden = hide;
+    }
+    if (hide) hidden++;
+  }
+  window.__assetLOD = { tracked: S.__lodItems.length, hidden, enabled: true, updatedAt: nowMs };
+};
 
 S.loadHovercars();
 
@@ -3275,7 +3713,7 @@ S.kenneyBuildings = [];
     // ---- Variant A: Quaternius CC0 clothed walkers (see models/runtime/people/quaternius/LICENSE.txt) ----
     if (S.PEOPLE_VARIANT === 'a') {
       const loadGltfFull = (base, name) => new Promise((resolve, reject) => {
-        S.gltfLoader.load(S.glbUrl(base + name), gltf => resolve(gltf), undefined, reject);
+        S.loadGltfQueued(S.glbUrl(base + name), gltf => resolve(gltf), undefined, reject);
       });
       const QBASE = 'models/runtime/people/quaternius/';
       // char_shirt.glb excluded — chibi/big-head proportions (headFrac~0.29)

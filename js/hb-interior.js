@@ -240,10 +240,11 @@ S.refreshHbInspect = function refreshHbInspect(floor) {
   if (!floor) return;
   const fy = (floor.lv - 1) * S.FH;
   S.tower.updateMatrixWorld(true);
-  // Just behind the desk line, looking at both workstations, the neon sign
-  // and the window wall. Further back the glass shell can fill the frame.
-  S.HB_POS = S.tower.localToWorld(new S.THREE.Vector3(0, fy + 1.82, 0.55));
-  S.HB_TGT = S.tower.localToWorld(new S.THREE.Vector3(0, fy + 1.35, -5.2));
+  // Wide, eye-level 3F overview. Keep the camera outside the desk row so
+  // the five workstations read as one room instead of a cramped overhead crop.
+  // The longer distance also leaves room for the right-side information panel.
+  S.HB_POS = S.tower.localToWorld(new S.THREE.Vector3(0, fy + 4.05, 11.8));
+  S.HB_TGT = S.tower.localToWorld(new S.THREE.Vector3(0, fy + 1.22, -1.55));
   S.HB_HAILEY_POS = S.tower.localToWorld(new S.THREE.Vector3(-4.8, fy + 1.45, 1.7));
   S.HB_HAILEY_TGT = S.tower.localToWorld(new S.THREE.Vector3(-6.0, fy + 1.05, -0.2));
   window.__HB_POS = S.HB_POS;

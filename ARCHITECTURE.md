@@ -26,3 +26,42 @@ GitHub Pages and a local `file://` open both work. Modules use relative imports,
 ## Startup
 
 Facade raycasts in `dressCityFacades` run a few milliseconds per frame instead of one long block on the main thread. Highway piers and street poles still all have a glowing head. A real `PointLight` is kept on every 6th highway pier and every 4th street pole.
+
+
+## v18 runtime notes
+
+- The render loop suspends while the document is hidden and resumes on visibility change, avoiding a background-tab animation loop.
+- Resize handling updates camera projection, renderer, composer and bloom dimensions together.
+- Touch devices start with a conservative pixel-ratio/quality tier. OrbitControls keeps native one-finger orbit and two-finger pinch zoom.
+- Camera inspection blends use time-based exponential easing to reduce frame-rate-dependent movement.
+
+
+## v19 asset streaming
+
+- GLB requests for the city shell, ATOM tower, street props and crowd assets pass through a priority queue in `city.js`. The queue ranks `assets/characters/` first if a caller uses it, but Holly, Hailey, Mandy, Penny and the male proof models still load through the existing direct `gltfLoader` path, so their load timing and animation setup stay as on main.
+- Concurrent queued GLB download/decode work is capped at two requests on coarse-pointer devices and three on desktop-class inputs. Direct proof-character loads are outside that cap.
+- The queue exposes read-only diagnostics at `window.__assetStreaming` (`queued`, `active`, `concurrency`).
+- Texture anisotropy is reduced on touch devices and clamped to the renderer's reported hardware maximum.
+- No asset paths, model files, generated data, floor roster values, highway geometry, or GitHub Pages workflow are changed.
+
+
+## v20 distance LOD and GPU submission
+
+- Static, small GLB meshes in the city shell and ATOM landmark are registered for distance-based visibility LOD. Large architectural meshes remain visible; tiny detail meshes are skipped at longer distances and restored with hysteresis as the camera approaches.
+- LOD checks are throttled to 450 ms rather than running every frame. Diagnostics are exposed at `window.__assetLOD` (`tracked`, `hidden`, `updatedAt`).
+- Existing city clutter geometry merging and InstancedMesh paths are retained. No source GLB, generated data, floor roster, or deployment workflow is changed.
+- This is visibility LOD, not multi-resolution replacement geometry, and it does not yet defer GLB downloads based on viewport visibility. Runtime visual and FPS validation is still required on target devices.
+
+
+## v21 runtime QA telemetry
+
+- `window.__AI_OFFICE_QA.snapshot()` reports one-second rolling FPS, average/P50/P95 frame time, renderer draw calls, triangles, geometry/texture counts, asset queue state, LOD state, and loaded proof-character animation clips.
+- `window.__AI_OFFICE_QA.setLODEnabled(false)` disables distance visibility LOD and restores previously hidden detail meshes for A/B comparison; pass `true` to re-enable it.
+- Renderer info counters are reset once per complete EffectComposer frame so draw-call and triangle counts include the post-processing passes.
+- Telemetry is diagnostic only; no automatic quality changes or character animation behavior are altered by the QA hooks.
+
+
+## v30.3 selective character update
+
+- Hazel, Hailey2 and Hannah `LOOKS` entries gain `bust: 1.18`, signature tailoring colours, and small suit/shirt/trim colour refinements. Bust and signature meshes are built only when those look fields are set.
+- Holly, Hailey, Mandy, Penny and every male character keep their main `LOOKS` entries. Idle head/arm secondary motion, GLB clip cross-fade, queued proof/Penny loading, and the frame-rate-independent foot-contact settle from the v30.3 package are not in this tree. Those paths still use the main behavior.
