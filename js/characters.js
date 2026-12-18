@@ -1067,6 +1067,22 @@ S.updateLife = function updateLife(dt, t) {
       S.walkAgent(a, dt);
       S.poseAgent(a, 'walk', t);
     } else S.poseAgent(a, a.pose || 'type', t);
+    // Subtle secondary motion layered over the existing authored poses.
+    // Stable per-character phase offsets give each colleague a distinct rhythm.
+    const u = a.rig.userData;
+    if (u.head && a.phase !== 'walk') {
+      const seed = (String(a.id || '').split('').reduce((n, c) => n + c.charCodeAt(0), 0) % 17) * 0.37;
+      const idle = Math.sin(t * 0.72 + seed);
+      const glance = Math.sin(t * 0.31 + seed * 1.7);
+      const pose = a.pose || 'type';
+      const amount = pose === 'type' || pose === 'play' ? 0.35 : 1;
+      u.head.rotation.y += glance * 0.035 * amount;
+      u.head.rotation.x += idle * 0.012 * amount;
+      if (pose === 'stand' || pose === 'look') {
+        if (u.armL) u.armL.rotation.z += Math.sin(t * 0.55 + seed) * 0.012;
+        if (u.armR) u.armR.rotation.z -= Math.sin(t * 0.48 + seed) * 0.010;
+      }
+    }
   }
   if (!S.director.paused) S.updateDirector(dt);
   if (S.director.phase !== S.tracePhase) { S.tracePhase = S.director.phase; S.pushTrace('phase'); S.traceAcc = 0; }
@@ -2158,8 +2174,12 @@ S.playProof = function playProof(entry, name) {
   if (window.__FREEZE_PROOF) return;
   if (!name || !entry.clips[name] || entry.current === name) return;
   const next = entry.clips[name];
-  next.reset().fadeIn(0.22).play();
-  if (entry.current && entry.clips[entry.current]) entry.clips[entry.current].fadeOut(0.22);
+  const previous = entry.current && entry.clips[entry.current];
+  // Cross-fade the old and new actions as one transition. This avoids the
+  // brief double-weight / pose pop caused by independently fading both clips.
+  next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+  if (previous) previous.crossFadeTo(next, 0.3, false);
+  else next.fadeIn(0.3);
   entry.current = name;
 }
 
@@ -2287,7 +2307,7 @@ S.hollyWaistShell = function hollyWaistShell(mesh, y0, y1, push) {
 S.attachProof = function attachProof(id, url) {
   const agent = S.castById[id];
   if (!agent) return;
-  S.gltfLoader.load(url, (gltf) => {
+  S.loadGltfQueued(url, (gltf) => {
     const model = gltf.scene;
     model.traverse(o => {
       if (!o.isMesh) return;
@@ -2406,7 +2426,10 @@ S.syncProof = function syncProof(dt) {
         const surface = outside ? 0.02 : (inCabin ? S.MANDY_CABIN_FLOOR : S.MANDY_FLOOR);
         const need = surface - sole;
         const prev = entry.footY;
-        entry.footY = prev == null ? need : Math.max(need, prev + (need - prev) * 0.45);
+        // Frame-rate-independent contact settling: feet converge at the same
+        // visual speed on 30/60/120 Hz displays without snapping through floors.
+        const settle = 1 - Math.exp(-Math.max(0, Math.min(dt, 0.1)) * 18);
+        entry.footY = prev == null ? need : Math.max(need, prev + (need - prev) * settle);
         y = entry.footY;
       }
       if (entry.id === 'mandy') window.__mandyFoot = { y: +y.toFixed(4), sole: Number.isFinite(sole) ? +sole.toFixed(4) : null, cabin: inCabin };
@@ -2663,7 +2686,7 @@ S.retargetPennyClip = function retargetPennyClip(sourceRoot, clip, outName, pair
 S.attachPenny = function attachPenny() {
   const agent = S.castById.penny;
   if (!agent) return;
-  const loadGltf = (url) => new Promise((resolve, reject) => S.gltfLoader.load(url, resolve, undefined, reject));
+  const loadGltf = (url) => new Promise((resolve, reject) => S.loadGltfQueued(url, resolve, undefined, reject));
   Promise.all([
     fetch('assets/characters/bone-map-mixamo.json').then(r => r.json()),
     loadGltf('assets/characters/penny.glb'),
