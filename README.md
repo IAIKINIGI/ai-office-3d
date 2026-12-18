@@ -29,3 +29,7 @@ https://iaikinigi.github.io/ai-office-3d/
 ```bash
 cd /path/to/checkout && git add data.js && git commit -m "chore: refresh data.js" && git push origin main
 ```
+
+## v24 map detail update
+
+The inner district now generates clipped pedestrian sidewalk sections and compact alternating neon street lamps along clear street edges. These details reuse the existing road graph and building-clearance checks. Lamps avoid point lights and shadow casting to keep the added detail lightweight. See `QA-REPORT-v24.md`.

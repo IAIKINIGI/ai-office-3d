@@ -286,6 +286,21 @@ S.makeOfficePerson = function makeOfficePerson(id) {
   torso.position.y = 0.88;
   torso.scale.x = look.shoulder;
   rig.add(torso);
+
+  // Subtle, fully clothed bust shaping for the redesignable adult female bots.
+  // Keep this opt-in by character ID: Holly, Hailey, Mandy and Penny are
+  // deliberately excluded, as are all male bots. The forms sit inside the
+  // jacket shell and use the same fabric material to avoid exposed seams.
+  if (look.bust > 1) {
+    const bust = look.bust;
+    const chestGeo = S.mergeGeos([
+      S.placed(new S.THREE.SphereGeometry(1, 18, 12), -0.055, 0, 0.115, 0, 0, 0, 0.078 * bust, 0.080 * bust, 0.050 * bust),
+      S.placed(new S.THREE.SphereGeometry(1, 18, 12),  0.055, 0, 0.115, 0, 0, 0, 0.078 * bust, 0.080 * bust, 0.050 * bust),
+    ]);
+    const chest = S.quietMesh(chestGeo, suit);
+    chest.position.set(0, 0.34, 0);
+    torso.add(chest);
+  }
   const lapelTint = new S.THREE.Color(look.suit);
   lapelTint.offsetHSL(0, -0.04, 0.14);
   const lapels = S.quietMesh(S.lapelGeo(), S.M(lapelTint.getHex(), { roughness: 0.4, metalness: 0.22 }));
@@ -309,6 +324,32 @@ S.makeOfficePerson = function makeOfficePerson(id) {
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.57;
   torso.add(ring);
+
+  // v30.3 signature tailoring: restrained, character-specific corporate-cyberpunk details.
+  // Applied only to Hazel, Hailey2 and Hannah. Protected GLB/procedural characters
+  // (Holly, Hailey, Mandy, Penny) and all male bots remain untouched.
+  if (look.signature) {
+    const metalM = S.M(look.signature.metal, { roughness: 0.3, metalness: 0.72 });
+    const accentM = S.E(look.signature.accent, 0.28);
+    const pocket = S.quietMesh(S.boxG(0.052, 0.066, 0.012), metalM);
+    pocket.position.set(-0.105, 0.405, 0.165);
+    pocket.rotation.z = -0.08;
+    torso.add(pocket);
+    const pocketFold = S.quietMesh(S.boxG(0.034, 0.018, 0.008), accentM);
+    pocketFold.position.set(-0.105, 0.438, 0.176);
+    torso.add(pocketFold);
+    for (const y of [0.34, 0.25, 0.16]) {
+      const button = S.quietMesh(new S.THREE.SphereGeometry(0.009, 8, 6), metalM);
+      button.position.set(0.035, y, 0.177);
+      torso.add(button);
+    }
+    const seam = S.quietMesh(S.boxG(0.009, 0.34, 0.008), accentM);
+    seam.position.set(0.145, 0.31, 0.155);
+    torso.add(seam);
+    const clasp = S.quietMesh(S.boxG(0.055, 0.025, 0.012), metalM);
+    clasp.position.set(0.0, 0.105, 0.155);
+    torso.add(clasp);
+  }
   if (look.cyber === 'pin') {
     const pin = S.quietMesh(S.sphG(0.012, 6, 5), trimM);
     pin.position.set(0.1 * look.shoulder, 0.44, 0.17);
@@ -321,6 +362,18 @@ S.makeOfficePerson = function makeOfficePerson(id) {
   rig.add(head);
   const hair = S.quietMesh(S.hairGeo(look.hairKind), hairM);
   head.add(hair);
+  if (look.signature) {
+    const clipM = S.M(look.signature.metal, { roughness: 0.28, metalness: 0.78 });
+    const clip = S.quietMesh(new S.THREE.TorusGeometry(0.025, 0.006, 6, 12), clipM);
+    clip.position.set(0.105, 0.055, 0.005);
+    clip.rotation.y = 0.35;
+    head.add(clip);
+    if (look.signature.hairGem) {
+      const gem = S.quietMesh(new S.THREE.OctahedronGeometry(0.014, 0), S.E(look.signature.accent, 0.5));
+      gem.position.set(0.105, 0.055, 0.02);
+      head.add(gem);
+    }
+  }
   const eyes = S.quietMesh(S.eyeGeo(), [eyeM, pupilM]);
   eyes.scale.set(look.head[0] > 1 ? 0.96 : 1.04, 1, 1);
   head.add(eyes);
@@ -2697,9 +2750,9 @@ S.LOOKS = {
   mandy:      { suit: 0x8a2460, shirt: 0x2a1022, trim: 0x9af0ff, hair: 0x3a2428, skin: 0xe0b090, hairKind: 'bob', jacket: 'blazer', shoulder: 0.9, head: [0.92, 1.02, 0.97], cyber: 'ear', trousers: 0x140c12 },
   hailey:     { suit: 0x1a4a5c, shirt: 0xd5e4ea, trim: 0x3ec8e0, hair: 0x4a3020, skin: 0xc98868, hairKind: 'pony', jacket: 'blazer', shoulder: 0.98, head: [0.96, 1.04, 0.95], cyber: 'ring', trousers: 0x12161c },
   holly:      { suit: 0x24344e, shirt: 0xd8dde6, trim: 0xb7c6dc, hair: 0x121216, skin: 0xd8b098, hairKind: 'pixie', jacket: 'blazer', shoulder: 0.92, head: [0.9, 1.0, 0.94], cyber: 'ring', trousers: 0x10141a },
-  hazel:      { suit: 0x5a3850, shirt: 0xf0dce4, trim: 0xf0a0c0, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', trousers: 0x1a1218 },
-  hailey2:    { suit: 0x6a3048, shirt: 0xf6efe6, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', trousers: 0x241820 },
-  hannah:     { suit: 0x1e4a44, shirt: 0xe7f2ee, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', trousers: 0x14201c },
+  hazel:      { suit: 0x63384f, shirt: 0xf4e5e9, trim: 0xf3a9c7, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', bust: 1.18, trousers: 0x1a1218, signature: { metal: 0xc99b75, accent: 0xf3a9c7, hairGem: true } },
+  hailey2:    { suit: 0x71364e, shirt: 0xf8f1e8, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', bust: 1.18, trousers: 0x241820, signature: { metal: 0xd4b16e, accent: 0xe8c27a, hairGem: true } },
+  hannah:     { suit: 0x244e49, shirt: 0xeaf4ef, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', bust: 1.18, trousers: 0x14201c, signature: { metal: 0x8ccdc2, accent: 0x7dffe0, hairGem: false } },
   penny:      { suit: 0x16365e, shirt: 0xd5e2f2, trim: 0x4bb3f2, hair: 0x10141c, skin: 0xd0a080, hairKind: 'bun', jacket: 'coat', shoulder: 1.0, head: [0.97, 1.06, 0.95], cyber: 'visor', trousers: 0x101820 },
   routinizer: { suit: 0x1c4034, shirt: 0xd7e6dc, trim: 0x39ff14, hair: 0x101410, skin: 0xc09070, hairKind: 'undercut', jacket: 'utility', shoulder: 1.08, head: [1.02, 1.04, 0.98], cyber: 'ring', tie: 0x102018, trousers: 0x101614 },
   crypto:     { suit: 0x143028, shirt: 0xd4e6d4, trim: 0x39ff14, hair: 0x14301c, skin: 0xc8a080, hairKind: 'spike', jacket: 'utility', shoulder: 0.98, head: [0.95, 1.03, 0.96], cyber: 'cheek', trousers: 0x101814 },

@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23070a22' width='32' height='32'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-size='18' font-family='sans-serif' fill='%23FCEE0A'%3EH%3C/text%3E%3C/svg%3E">
+<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23070a22' width='32' height='32'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-size='18' font-family='sans-serif' fill='%23FCEE0A'%3EH%3C/text%3E%3C/svg%3E">
 <title>AI Office 3D Night City</title>
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#070a22;font-family:"Noto Sans CJK TC","PingFang HK","Microsoft JhengHei",sans-serif;color:#fff}
 canvas{display:block}
@@ -22,8 +22,8 @@ canvas{display:block}
 .dot.run{background:#3ccf7a;animation:pulse 1.8s infinite} .dot.stop{background:#ffb347} .dot.vacant{background:#8a8f9c}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(60,207,122,.75)}70%{box-shadow:0 0 0 8px rgba(60,207,122,0)}100%{box-shadow:0 0 0 0 rgba(60,207,122,0)}}
 @keyframes fadeDown{from{opacity:0;transform:translate(var(--tx,0),-12px)}to{opacity:1}} #top{--tx:-50%}
-#panel{position:fixed;right:-460px;top:56px;bottom:20px;width:380px;max-width:90vw;border-radius:20px;padding:22px;overflow:auto;transition:right .45s cubic-bezier(.2,.8,.2,1);z-index:6;box-sizing:border-box;background:linear-gradient(160deg,rgba(40,48,110,.78),rgba(12,14,38,.92));backdrop-filter:blur(14px);border:1px solid rgba(252,238,10,.3);box-shadow:0 12px 40px rgba(0,0,0,.55),0 0 30px rgba(252,238,10,.12)}
-#panel.open{right:20px} #panel h2{margin:4px 0 6px;font-size:20px} #panel .lv{display:inline-block;background:linear-gradient(135deg,#FCEE0A,#ff9a3c);color:#1b1408;font-weight:800;border-radius:999px;padding:2px 10px;font-size:12px}
+#panel{position:fixed;right:-420px;top:56px;bottom:20px;width:340px;max-width:88vw;border-radius:20px;padding:18px;overflow:auto;transition:right .45s cubic-bezier(.2,.8,.2,1);z-index:6;box-sizing:border-box;background:linear-gradient(160deg,rgba(40,48,110,.78),rgba(12,14,38,.92));backdrop-filter:blur(14px);border:1px solid rgba(252,238,10,.3);box-shadow:0 12px 40px rgba(0,0,0,.55),0 0 30px rgba(252,238,10,.12)}
+#panel.open{right:20px} #panel h2{margin:4px 0 6px;font-size:19px} #panel .lv{display:inline-block;background:linear-gradient(135deg,#FCEE0A,#ff9a3c);color:#1b1408;font-weight:800;border-radius:999px;padding:2px 10px;font-size:12px}
 #panel .role{color:#c8cde8;font-size:13px;line-height:1.5} #panel h3{font-size:14px;color:#FCEE0A;margin:16px 0 6px}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px} .kv{font-size:13px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:8px 10px;min-width:0} .kv b{display:block;font-size:11px;color:#9aa3cc;font-weight:500;margin-bottom:2px} .kv span{display:block;min-width:0;overflow-wrap:anywhere;line-height:1.4}
 .kv.warn{margin-top:8px;color:#ffc46b;border-color:rgba(255,196,107,.3)}
@@ -69,6 +69,43 @@ canvas{display:block}
 .ftag .u,.ftag .hl{display:none}
 #back-view{top:auto;bottom:58px;left:auto;right:10px}
 }
+
+/* v18 premium responsive pass */
+:root{color-scheme:dark;--ai-ink:#0b1428;--ai-glass:rgba(13,22,43,.88);--ai-gold:#f5d59a;--ai-cyan:#83dce9}
+html,body{overscroll-behavior:none;background:#090f20}
+canvas{touch-action:none;-webkit-tap-highlight-color:transparent}
+#boot{background:radial-gradient(ellipse at 50% 38%,#1b3150 0%,#101a31 48%,#080e1d 100%)}
+#title{text-shadow:0 2px 18px rgba(0,0,0,.8),0 0 22px rgba(106,210,230,.22)}
+#top,#panel,#hint,#qmode{backdrop-filter:blur(14px) saturate(125%);-webkit-backdrop-filter:blur(14px) saturate(125%)}
+#top{border-color:rgba(151,196,222,.2);box-shadow:0 12px 34px rgba(0,0,0,.28)}
+#panel{border-color:rgba(151,196,222,.24);box-shadow:0 22px 60px rgba(0,0,0,.46),0 0 26px rgba(94,189,216,.08)}
+#panel h3{letter-spacing:.02em}
+.ftag{border-color:rgba(151,196,222,.22);box-shadow:0 6px 18px rgba(0,0,0,.28);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.ftag:active{transform:scale(.97)}
+button:focus-visible,.ftag:focus-visible,.tag:focus-visible{outline:2px solid var(--ai-cyan);outline-offset:3px}
+@media(max-width:720px){
+ #title{top:max(8px,env(safe-area-inset-top));left:10px;max-width:52vw}
+ #top{top:38px;left:8px;right:8px;gap:6px;padding:7px 9px}
+ #qmode{top:max(7px,env(safe-area-inset-top));right:8px}
+ #panel{max-height:calc(62dvh - env(safe-area-inset-bottom));padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+ #hint{bottom:max(8px,env(safe-area-inset-bottom));max-width:calc(100vw - 20px)}
+}
+@media(max-width:420px){
+ #top{gap:4px;padding:6px 7px}
+ #top b{font-size:10px}
+ #top span,#top small{font-size:9px}
+ #panel{width:min(100vw,420px)}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+
+
+#view-tools{position:fixed;z-index:30;top:12px;right:14px;display:flex;gap:7px;align-items:center}
+#view-tools button{position:static}
+#moodmode{padding:8px 11px;border:1px solid rgba(151,196,222,.22);border-radius:12px;color:#f5d59a;font-family:inherit;font-size:11px;font-weight:600;line-height:1.2;cursor:pointer}
+@media(max-width:720px){#view-tools{top:max(7px,env(safe-area-inset-top));right:8px;gap:5px}#moodmode{padding:6px 8px;font-size:10px}#qmode{padding:6px 8px}}
+
 </style>
 <script src="assets/glb-embeds-0.js"></script>
 <script src="assets/glb-embeds-1.js"></script>
@@ -82,7 +119,7 @@ canvas{display:block}
 </head><body><div id="boot" role="status"><b>AI 辦公大樓</b><span>夜間城區載入中</span><div class="boot-bar" aria-hidden="true"><i></i></div></div>
 <div id="top" class="glass"></div>
 <div id="title">AI 辦公大樓<small>NIGHT CITY · 6F · TEX</small></div>
-<button id="qmode" class="glass" type="button" aria-label="切換畫質">畫質 · 自動</button>
+<div id="view-tools"><button id="moodmode" class="glass" type="button" aria-label="切換日夜模式">☀ 日景</button><button id="qmode" class="glass" type="button" aria-label="切換畫質">畫質 · 自動</button></div>
 <div id="btns"></div><div id="labels"></div><div id="panel"></div>
 <button id="back-view" class="glass" type="button" aria-hidden="true" aria-label="返回上一個視角">返回 <span class="back-who"></span></button>
 <div id="hint" class="glass">拖曳旋轉・滾輪縮放・撳名可放大・Esc / 返回 可返去</div>

@@ -37,7 +37,7 @@ S.whenTex = function whenTex(tex, fn) {
   tex.userData._wait.push(fn);
 };
 
-S.loadTex = function loadTex(uri, { repeat, wrap, colorSpace = S.THREE.SRGBColorSpace, anisotropy = 4 } = {}) {
+S.loadTex = function loadTex(uri, { repeat, wrap, colorSpace = S.THREE.SRGBColorSpace, anisotropy = (matchMedia('(pointer: coarse)').matches ? 2 : 4) } = {}) {
   const t = S.loader.load(uri, () => {
     const crops = t.userData && t.userData._crops;
     if (crops) crops.forEach(c => { c.image = t.image; c.needsUpdate = true; });
@@ -45,7 +45,7 @@ S.loadTex = function loadTex(uri, { repeat, wrap, colorSpace = S.THREE.SRGBColor
     if (wait) wait.forEach(fn => fn(t));
   });
   t.colorSpace = colorSpace;
-  t.anisotropy = anisotropy;
+  t.anisotropy = Math.min(anisotropy, S.renderer.capabilities.getMaxAnisotropy());
   if (wrap) { t.wrapS = t.wrapT = S.THREE.RepeatWrapping; }
   if (repeat) t.repeat.set(repeat[0], repeat[1]);
   return t;
@@ -145,6 +145,9 @@ S.esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&', '<': '<', '>': '>' }[
 
 
 S.renderer = new S.THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// Keep renderer.info counters cumulative across the EffectComposer passes;
+// the frame loop resets them once per frame for accurate QA telemetry.
+S.renderer.info.autoReset = false;
 
 S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
 
