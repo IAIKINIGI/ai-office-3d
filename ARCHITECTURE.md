@@ -38,8 +38,8 @@ Facade raycasts in `dressCityFacades` run a few milliseconds per frame instead o
 
 ## v19 asset streaming
 
-- GLB requests for the city shell, ATOM tower, street props and crowd assets pass through a priority queue in `city.js`. The queue ranks `assets/characters/` first if a caller uses it, but Holly, Hailey, Mandy, Penny and the male proof models still load through the existing direct `gltfLoader` path, so their load timing and animation setup stay as on main.
-- Concurrent queued GLB download/decode work is capped at two requests on coarse-pointer devices and three on desktop-class inputs. Direct proof-character loads are outside that cap.
+- GLB requests pass through a priority queue in `city.js`; the primary city shell, ATOM tower and named office character assets are prioritised ahead of background dressing.
+- Concurrent GLB download/decode work is capped at two requests on coarse-pointer devices and three on desktop-class inputs.
 - The queue exposes read-only diagnostics at `window.__assetStreaming` (`queued`, `active`, `concurrency`).
 - Texture anisotropy is reduced on touch devices and clamped to the renderer's reported hardware maximum.
 - No asset paths, model files, generated data, floor roster values, highway geometry, or GitHub Pages workflow are changed.
@@ -59,16 +59,3 @@ Facade raycasts in `dressCityFacades` run a few milliseconds per frame instead o
 - `window.__AI_OFFICE_QA.setLODEnabled(false)` disables distance visibility LOD and restores previously hidden detail meshes for A/B comparison; pass `true` to re-enable it.
 - Renderer info counters are reset once per complete EffectComposer frame so draw-call and triangle counts include the post-processing passes.
 - Telemetry is diagnostic only; no automatic quality changes or character animation behavior are altered by the QA hooks.
-
-
-## v30.3 selective character update
-
-- Hazel, Hailey2 and Hannah `LOOKS` entries gain `bust: 1.18`, signature tailoring colours, and small suit/shirt/trim colour refinements. Bust and signature meshes are built only when those look fields are set.
-- Holly, Hailey, Mandy, Penny and every male character keep their main `LOOKS` entries. Idle head/arm secondary motion, GLB clip cross-fade, queued proof/Penny loading, and the frame-rate-independent foot-contact settle from the v30.3 package are not in this tree. Those paths still use the main behavior.
-
-
-## v31.1 selective tailoring and rain default
-
-- Hazel, Hailey2 and Hannah gain opt-in `v31Style` garment detailing: metallic lapel edging, cuff bars, double-button detailing and a waist buckle. Hazel and Hannah also get long open-coat front panels with illuminated edge piping. Hailey2 keeps the shorter blazer. These meshes are built only when `look.v31Style` is set.
-- Rain stays off unless `window.__AI_OFFICE_RAIN === true` before `initCitySky()`.
-- The shared v31 package paths — idle head/arm secondary motion, GLB clip cross-fade, queued proof/Penny loading, and frame-rate-independent foot-contact settling — are not in this tree. Holly, Hailey, Mandy, Penny and every male character still use the main behavior.
