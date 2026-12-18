@@ -122,8 +122,8 @@ S.mergeGeometries = mergeGeometries;
 
 S.qText = function qText() {
   const label = S.Q_TIERS[S.qTier].label;
-  if (S.qMode === 'auto') return S.qTier === 0 ? '畫質 · 自動' : `畫質 · 自動 · ${label}`;
-  return S.qMode === 'high' ? '畫質 · 高畫質' : '畫質 · 流暢';
+  if (S.qMode === 'auto') return S.qTier === 0 ? '畫質：自動' : `畫質：自動 · ${label}`;
+  return S.qMode === 'high' ? '畫質：高畫質' : '畫質：流暢';
 }
 
 
@@ -680,7 +680,11 @@ S.qArg = new URLSearchParams(location.search).get('quality');
 
 S.qMode = (S.qArg === 'high' || S.qArg === 'smooth' || S.qArg === 'auto') ? S.qArg : 'auto';
 
-S.qTier = S.qMode === 'smooth' ? 2 : (matchMedia('(pointer: coarse)').matches ? 1 : 0);
+// Start in the balanced tier on every device. Desktop high-DPR screens were
+// previously forced into the heaviest shadow/bloom tier before auto-QA could
+// observe frame time, making first load and the opening camera move stutter.
+// Users can still choose High explicitly from the quality control.
+S.qTier = S.qMode === 'smooth' ? 2 : 1;
 
 S.qGaps = [];
 
@@ -688,7 +692,7 @@ S.qBtn = document.getElementById('qmode');
 
 if (S.qBtn) S.qBtn.addEventListener('click', () => {
   S.qMode = S.qMode === 'auto' ? 'high' : S.qMode === 'high' ? 'smooth' : 'auto';
-  S.qTier = S.qMode === 'high' ? 0 : S.qMode === 'smooth' ? 2 : (matchMedia('(pointer: coarse)').matches ? 1 : 0);
+  S.qTier = S.qMode === 'high' ? 0 : S.qMode === 'smooth' ? 2 : 1;
   S.qGaps = [];
   S.applyQuality();
 });
@@ -744,7 +748,7 @@ S.qPrevMs = performance.now();
    });
    if (S.renderer) S.renderer.toneMappingExposure = day ? 1.12 : 1.0;
    const b = document.getElementById('moodmode');
-   if (b) { b.textContent = day ? '☾ 夜景' : '☀ 日景'; b.setAttribute('aria-pressed', String(day)); }
+   if (b) { b.textContent = day ? '☾ 夜間' : '☀ 日間'; b.setAttribute('aria-pressed', String(day)); }
  };
  const moodButton = document.getElementById('moodmode');
  if (moodButton) moodButton.addEventListener('click', () => S.setMood(S.mood === 'night' ? 'day' : 'night'));

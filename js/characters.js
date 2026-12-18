@@ -285,6 +285,13 @@ S.makeOfficePerson = function makeOfficePerson(id) {
   const torso = S.quietMesh(S.jacketGeo(look.jacket), suit);
   torso.position.y = 0.88;
   torso.scale.x = look.shoulder;
+  // Character-specific tailoring silhouette: a little more waist definition and
+  // jacket volume for the three approved redesign targets. Geometry is cloned
+  // per instance so the shared cached jacket meshes and protected cast stay intact.
+  if (look.shapeProfile) {
+    torso.geometry = torso.geometry.clone();
+    torso.scale.set(look.shoulder * look.shapeProfile.shoulder, 1, look.shapeProfile.depth);
+  }
   rig.add(torso);
 
   // Subtle, fully clothed bust shaping for the redesignable adult female bots.
@@ -300,6 +307,16 @@ S.makeOfficePerson = function makeOfficePerson(id) {
     const chest = S.quietMesh(chestGeo, suit);
     chest.position.set(0, 0.34, 0);
     torso.add(chest);
+  }
+  if (look.shapeProfile) {
+    // Soft side shaping under the jacket hem gives each silhouette a cleaner
+    // waist-to-hip transition without changing leg rigs or exposed body parts.
+    const hipShape = S.quietMesh(S.mergeGeos([
+      S.placed(new S.THREE.SphereGeometry(1, 16, 10), -0.075, 0.025, 0.005, 0, 0, 0, 0.078 * look.shapeProfile.hip, 0.105, 0.060),
+      S.placed(new S.THREE.SphereGeometry(1, 16, 10),  0.075, 0.025, 0.005, 0, 0, 0, 0.078 * look.shapeProfile.hip, 0.105, 0.060),
+    ]), suit);
+    hipShape.position.set(0, 0.06, 0);
+    torso.add(hipShape);
   }
   const lapelTint = new S.THREE.Color(look.suit);
   lapelTint.offsetHSL(0, -0.04, 0.14);
@@ -2329,9 +2346,21 @@ S.attachProof = function attachProof(id, url) {
     const clips = {};
     const alias = { Idle: 'idle', Walk: 'walk', Sit: 'sit' };
     gltf.animations.forEach(clip => {
-      clips[alias[clip.name] || clip.name] = mixer.clipAction(clip);
+      const action = mixer.clipAction(clip);
+      action.setLoop(S.THREE.LoopRepeat, Infinity);
+      action.clampWhenFinished = false;
+      clips[alias[clip.name] || clip.name] = action;
     });
-    S.proofHumans.push({ id, agent, model, mixer, clips, current: '' });
+    // Cache the key upper-body bones used for subtle desk-work life motion.
+    // This is additive on top of the authored clip and is limited to Holly/Hailey.
+    const bones = {
+      head: model.getObjectByName('mixamorigHead'),
+      neck: model.getObjectByName('mixamorigNeck'),
+      spine: model.getObjectByName('mixamorigSpine2') || model.getObjectByName('mixamorigSpine1'),
+    };
+    const boneRest = {};
+    Object.entries(bones).forEach(([key, bone]) => { if (bone) boneRest[key] = bone.rotation.clone(); });
+    S.proofHumans.push({ id, agent, model, mixer, clips, bones, boneRest, current: '' });
     console.info('[proof]', id, Object.keys(clips));
   }, undefined, err => console.error('[proof]', id, err));
 }
@@ -2411,9 +2440,19 @@ S.syncProof = function syncProof(dt) {
     entry.mixer.update(dt);
     let y = 0;
     const pose = entry.agent.pose;
+    if ((entry.id === 'holly' || entry.id === 'hailey') && (pose === 'sit' || pose === 'type')) {
+      const t = S.lifeT || 0;
+      const phase = t * (entry.id === 'holly' ? 1.7 : 1.9);
+      if (entry.bones && entry.bones.head && entry.boneRest.head) entry.bones.head.rotation.y = entry.boneRest.head.y + Math.sin(phase * 0.7) * 0.012;
+      if (entry.bones && entry.bones.neck && entry.boneRest.neck) entry.bones.neck.rotation.x = entry.boneRest.neck.x + Math.sin(phase) * 0.006;
+      if (entry.bones && entry.bones.spine && entry.boneRest.spine) entry.bones.spine.rotation.z = entry.boneRest.spine.z + Math.sin(phase * 0.55) * 0.004;
+    }
     const inCabin = rig.parent === S.lift.cabin;
     const outside = rig.parent === S.scene;
-    if ((entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly') && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
+    // The authored seated clips for Holly and Hailey already contain their
+    // own ankle/toe pose. Re-flattening those feet fought the animation and
+    // made their seated legs look rigid. Mandy retains her separately tuned fix.
+    if (entry.id === 'mandy' && pose === 'sit' && !inCabin) S.flattenMandyFeet(entry.model);
     if (entry.id === 'mandy' || entry.id === 'hailey' || entry.id === 'holly' || entry.id === 'penny') {
       let sole = entry.id === 'penny' ? S.pennySoleY(entry.model) : S.mandySoleY(entry.model);
       // A bad skin sample (seen once inside the lift) would throw her a metre up.
@@ -2812,9 +2851,9 @@ S.LOOKS = {
   mandy:      { suit: 0x8a2460, shirt: 0x2a1022, trim: 0x9af0ff, hair: 0x3a2428, skin: 0xe0b090, hairKind: 'bob', jacket: 'blazer', shoulder: 0.9, head: [0.92, 1.02, 0.97], cyber: 'ear', trousers: 0x140c12 },
   hailey:     { suit: 0x1a4a5c, shirt: 0xd5e4ea, trim: 0x3ec8e0, hair: 0x4a3020, skin: 0xc98868, hairKind: 'pony', jacket: 'blazer', shoulder: 0.98, head: [0.96, 1.04, 0.95], cyber: 'ring', trousers: 0x12161c },
   holly:      { suit: 0x24344e, shirt: 0xd8dde6, trim: 0xb7c6dc, hair: 0x121216, skin: 0xd8b098, hairKind: 'pixie', jacket: 'blazer', shoulder: 0.92, head: [0.9, 1.0, 0.94], cyber: 'ring', trousers: 0x10141a },
-  hazel:      { suit: 0x63384f, shirt: 0xf4e5e9, trim: 0xf3a9c7, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', bust: 1.18, trousers: 0x1a1218, signature: { metal: 0xc99b75, accent: 0xf3a9c7, hairGem: true }, v31Style: { metal: 0xc99b75, accent: 0xf3a9c7, coatLength: 'long' } },
-  hailey2:    { suit: 0x71364e, shirt: 0xf8f1e8, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', bust: 1.18, trousers: 0x241820, signature: { metal: 0xd4b16e, accent: 0xe8c27a, hairGem: true }, v31Style: { metal: 0xd4b16e, accent: 0xe8c27a, coatLength: 'short' } },
-  hannah:     { suit: 0x244e49, shirt: 0xeaf4ef, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', bust: 1.18, trousers: 0x14201c, signature: { metal: 0x8ccdc2, accent: 0x7dffe0, hairGem: false }, v31Style: { metal: 0x8ccdc2, accent: 0x7dffe0, coatLength: 'long' } },
+  hazel:      { suit: 0x63384f, shirt: 0xf4e5e9, trim: 0xf3a9c7, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', bust: 1.24, shapeProfile: { shoulder: 1.015, depth: 1.035, hip: 1.08 }, trousers: 0x1a1218, signature: { metal: 0xc99b75, accent: 0xf3a9c7, hairGem: true }, v31Style: { metal: 0xc99b75, accent: 0xf3a9c7, coatLength: 'long' } },
+  hailey2:    { suit: 0x71364e, shirt: 0xf8f1e8, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', bust: 1.22, shapeProfile: { shoulder: 1.0, depth: 1.025, hip: 1.06 }, trousers: 0x241820, signature: { metal: 0xd4b16e, accent: 0xe8c27a, hairGem: true }, v31Style: { metal: 0xd4b16e, accent: 0xe8c27a, coatLength: 'short' } },
+  hannah:     { suit: 0x244e49, shirt: 0xeaf4ef, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', bust: 1.22, shapeProfile: { shoulder: 1.0, depth: 1.03, hip: 1.07 }, trousers: 0x14201c, signature: { metal: 0x8ccdc2, accent: 0x7dffe0, hairGem: false }, v31Style: { metal: 0x8ccdc2, accent: 0x7dffe0, coatLength: 'long' } },
   penny:      { suit: 0x16365e, shirt: 0xd5e2f2, trim: 0x4bb3f2, hair: 0x10141c, skin: 0xd0a080, hairKind: 'bun', jacket: 'coat', shoulder: 1.0, head: [0.97, 1.06, 0.95], cyber: 'visor', trousers: 0x101820 },
   routinizer: { suit: 0x1c4034, shirt: 0xd7e6dc, trim: 0x39ff14, hair: 0x101410, skin: 0xc09070, hairKind: 'undercut', jacket: 'utility', shoulder: 1.08, head: [1.02, 1.04, 0.98], cyber: 'ring', tie: 0x102018, trousers: 0x101614 },
   crypto:     { suit: 0x143028, shirt: 0xd4e6d4, trim: 0x39ff14, hair: 0x14301c, skin: 0xc8a080, hairKind: 'spike', jacket: 'utility', shoulder: 0.98, head: [0.95, 1.03, 0.96], cyber: 'cheek', trousers: 0x101814 },

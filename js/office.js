@@ -744,6 +744,73 @@ for (const { g } of S.floorGroups) S.markRoom(g);
 if (S.lift.cabin) S.markRoom(S.lift.cabin);
 }
 
+S.addTowerEntranceUpgrade = function addTowerEntranceUpgrade() {
+  const sc = S.footScale();
+  const group = new S.THREE.Group();
+  group.name = 'tower-entry-architecture-v32';
+  S.tower.add(group);
+  const steel = S.M(0x17222d, { metalness: 0.78, roughness: 0.32 });
+  const dark = S.M(0x0c121b, { metalness: 0.64, roughness: 0.28 });
+  const gold = S.E(0xf2d18a, 1.7);
+  const cyan = S.E(0x39f3ff, 1.25);
+  const magenta = S.E(0xff2a6d, 1.05);
+  const worldBox = (w, h, d, mat, x, y, z) => S.box(
+    w / sc.sx, h, d / sc.sz, mat, x / sc.sx, y, z / sc.sz, group
+  );
+  const front = S.FD * sc.sz / 2 + 0.11;
+
+  // Slim full-height fins give the compact tower a stronger curtain-wall rhythm.
+  for (const side of [-1, 1]) {
+    for (const z of [-S.FD * sc.sz * 0.29, 0, S.FD * sc.sz * 0.29]) {
+      worldBox(0.12, S.ROOF - 0.12, 0.16, steel,
+        side * (S.FW * sc.sx / 2 + 0.08), S.ROOF / 2, z);
+    }
+    worldBox(0.055, S.ROOF - 0.3, 0.045, side < 0 ? magenta : cyan,
+      side * (S.FW * sc.sx / 2 + 0.155), S.ROOF / 2, 0);
+  }
+
+  // A clearly legible entrance portal and a slim glazed canopy, kept close to the facade.
+  for (const side of [-1, 1]) {
+    worldBox(0.12, 3.12, 0.13, steel, side * 1.52, 1.62, front);
+    worldBox(0.035, 2.88, 0.045, side < 0 ? magenta : cyan, side * 1.52, 1.62, front + 0.08);
+    worldBox(0.12, 2.7, 0.12, dark, side * 1.78, 1.42, front + 0.82);
+  }
+  worldBox(3.3, 0.13, 0.12, steel, 0, 3.18, front);
+  worldBox(4.15, 0.17, 1.0, dark, 0, 3.48, front + 0.42);
+  worldBox(3.72, 0.045, 0.78, S.M(0x274b5b, { metalness: 0.68, roughness: 0.18 }), 0, 3.59, front + 0.42);
+  worldBox(4.02, 0.045, 0.055, gold, 0, 3.38, front + 0.87);
+  worldBox(3.0, 0.035, 0.06, cyan, 0, 3.31, front + 0.86);
+
+  // Facade plaque: a real texture rather than another blank glowing rectangle.
+  const plaqueCanvas = document.createElement('canvas');
+  plaqueCanvas.width = 768; plaqueCanvas.height = 192;
+  const ctx = plaqueCanvas.getContext('2d');
+  ctx.fillStyle = '#08131e'; ctx.fillRect(0, 0, 768, 192);
+  ctx.strokeStyle = '#39f3ff'; ctx.lineWidth = 7; ctx.strokeRect(6, 6, 756, 180);
+  ctx.fillStyle = '#f2d18a'; ctx.font = '800 78px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('AI OFFICE', 384, 88);
+  ctx.fillStyle = '#9dd9e6'; ctx.font = '600 24px sans-serif';
+  ctx.fillText('CITY HEADQUARTERS', 384, 151);
+  const plaqueTex = new S.THREE.CanvasTexture(plaqueCanvas);
+  plaqueTex.colorSpace = S.THREE.SRGBColorSpace;
+  plaqueTex.anisotropy = 4;
+  const plaque = new S.THREE.Mesh(
+    new S.THREE.PlaneGeometry(3.15 / sc.sx, 0.78),
+    new S.THREE.MeshBasicMaterial({ map: plaqueTex, transparent: true, toneMapped: false })
+  );
+  plaque.position.set(0, 4.02, front + 0.12);
+  group.add(plaque);
+  plaque.castShadow = false;
+  plaque.receiveShadow = false;
+
+  // Two fine bands mark the tower's floor plates without overpowering the glass.
+  const band = S.M(0x1c2d39, { metalness: 0.74, roughness: 0.3 });
+  for (let floor = 1; floor < S.TOPLV; floor++) {
+    const y = floor * S.FH;
+    worldBox(S.FW * sc.sx - 0.35, 0.055, 0.07, band, 0, y, front - 0.015);
+  }
+};
+
 export function initCrown() {
 
 
@@ -909,6 +976,7 @@ S.box(0.16, 3.0, 0.16, S.E(0x39f3ff, 4.4), (S.FW - 4) / 2, S.ROOF + 2.4, -4.4);
   window.__holoLogo = { mesh, mat, anchor };
   window.__signY = beamEnd.y;
 }
+S.addTowerEntranceUpgrade();
 }
 
 

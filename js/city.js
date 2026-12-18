@@ -8,14 +8,24 @@ S.facadeMat = function facadeMat(tintIdx, rx, ry) {
   fac.wrapS = fac.wrapT = S.THREE.RepeatWrapping;
   fac.repeat.set(rx, ry); fac.offset.set(S.rng() * 2, S.rng() * 2);
   S.whenTex(S.texFacade, () => { fac.image = S.texFacade.image; fac.needsUpdate = true; });
-  // dark facade — texture only as crushed emissive windows, never a bright flat plane
+  // A restrained material palette gives each block a distinct glass identity
+  // while keeping the city legible at night instead of turning it into neon soup.
+  const palette = [
+    { color: 0x080d16, glow: 0x152638 },
+    { color: 0x100b16, glow: 0x28162b },
+    { color: 0x081316, glow: 0x12302e },
+    { color: 0x151019, glow: 0x30202a },
+    { color: 0x0b111a, glow: 0x1b2b40 },
+    { color: 0x15130d, glow: 0x30291a },
+  ];
+  const tone = palette[Math.abs(Math.floor(tintIdx || 0)) % palette.length];
   return new S.THREE.MeshStandardMaterial({
-    color: 0x080a10,
+    color: tone.color,
     map: null,
-    emissive: new S.THREE.Color(0x152030),
+    emissive: new S.THREE.Color(tone.glow),
     emissiveMap: fac,
-    emissiveIntensity: 0.45,
-    roughness: 0.42, metalness: 0.72
+    emissiveIntensity: 0.38,
+    roughness: 0.48, metalness: 0.62
   });
 }
 
@@ -79,52 +89,57 @@ S.addBillboard = function addBillboard(x, y, z, rotY, idx, w = 10, h = 5.5) {
 S.makeMega = function makeMega(x, z, h, w0, d0, tintIdx, depth) {
   const face = x >= 0 ? -1 : 1;
   const ec = tintIdx % 2 ? 0x00f0ff : 0xff2a6d;
+  const profile = Math.abs(Math.floor(tintIdx || 0)) % 4;
+  let driftX = 0, driftZ = 0;
   // base shaft
   let y = 0, w = w0, d = d0;
   const steps = 3 + ((S.rng() * 3) | 0); // 3–5 dramatic setbacks
   for (let s = 0; s < steps; s++) {
     const segH = h * (s === 0 ? 0.45 + S.rng() * 0.15 : (0.55 / (steps - 1)) * (0.7 + S.rng() * 0.5));
+    if (profile === 1 || profile === 3) driftX = S.THREE.MathUtils.clamp(driftX + (s % 2 ? 0.24 : -0.12), -w0 * 0.16, w0 * 0.16);
+    if (profile === 2 || profile === 3) driftZ = S.THREE.MathUtils.clamp(driftZ + (s % 2 ? -0.22 : 0.11), -d0 * 0.16, d0 * 0.16);
+    const cx = x + driftX, cz = z + driftZ;
     const mat = S.facadeMat(tintIdx + s, Math.max(1.2, w / 7), Math.max(1.8, segH / 12));
-    const m = S.box(w, segH, d, mat, x, y + segH / 2, z, S.megaGroup);
+    const m = S.box(w, segH, d, mat, cx, y + segH / 2, cz, S.megaGroup);
     m.castShadow = false;
     // neon edge strip
-    S.box(0.16, segH, 0.16, S.E(ec, 1.6), x + face * (w / 2), y + segH / 2, z + d / 2, S.megaGroup);
-    S.box(0.1, segH, 0.1, S.E(ec === 0x00f0ff ? 0xff2a6d : 0x00f0ff, 1.0), x - face * (w / 2), y + segH / 2, z - d / 2, S.megaGroup);
+    S.box(0.16, segH, 0.16, S.E(ec, 1.6), cx + face * (w / 2), y + segH / 2, cz + d / 2, S.megaGroup);
+    S.box(0.1, segH, 0.1, S.E(ec === 0x00f0ff ? 0xff2a6d : 0x00f0ff, 1.0), cx - face * (w / 2), y + segH / 2, cz - d / 2, S.megaGroup);
     // exposed pipes
     for (let p = 0; p < (2 + ((S.rng() * 2) | 0)); p++) {
-      const px = x + (S.rng() - 0.5) * w * 0.7, pz = z + d / 2 + 0.35;
+      const px = cx + (S.rng() - 0.5) * w * 0.7, pz = cz + d / 2 + 0.35;
       S.box(0.18, segH * (0.4 + S.rng() * 0.5), 0.18, S.M(0x2a3040, { metalness: 0.8, roughness: 0.35 }), px, y + segH * 0.4, pz, S.megaGroup);
     }
     // AC units on facade
     for (let a = 0; a < 3; a++) {
       const ay = y + 2 + S.rng() * (segH - 4);
-      S.box(1.1, 0.7, 0.55, S.M(0x3a4050, { metalness: 0.6 }), x + face * (w / 2 + 0.3), ay, z + (S.rng() - 0.5) * d * 0.6, S.megaGroup);
+      S.box(1.1, 0.7, 0.55, S.M(0x3a4050, { metalness: 0.6 }), cx + face * (w / 2 + 0.3), ay, cz + (S.rng() - 0.5) * d * 0.6, S.megaGroup);
     }
     y += segH;
     w *= 0.58 + S.rng() * 0.12; d *= 0.62 + S.rng() * 0.1;
   }
   // crown / antenna forest — go out of frame
   const crownH = 16 + S.rng() * 28;
-  S.box(w * 1.05, 1.2, d * 1.05, S.M(0x1a2030, { metalness: 0.7 }), x, y + 0.6, z, S.megaGroup);
+  S.box(w * 1.05, 1.2, d * 1.05, S.M(0x1a2030, { metalness: 0.7 }), x + driftX, y + 0.6, z + driftZ, S.megaGroup);
   for (let a = 0; a < (3 + ((S.rng() * 3) | 0)); a++) {
     const ah = crownH * (0.5 + S.rng());
-    S.box(0.25 + S.rng() * 0.2, ah, 0.25, S.M(0x555a70, { metalness: 0.85 }), x + (S.rng() - 0.5) * w, y + ah / 2, z + (S.rng() - 0.5) * d, S.megaGroup);
-    if (S.rng() > 0.4) S.blinkers.push(S.glow(S.GLOW.red, x + (S.rng() - 0.5) * w * 0.5, y + ah, z, 2.2, 2.2, 0.85));
+    S.box(0.25 + S.rng() * 0.2, ah, 0.25, S.M(0x555a70, { metalness: 0.85 }), x + driftX + (S.rng() - 0.5) * w, y + ah / 2, z + driftZ + (S.rng() - 0.5) * d, S.megaGroup);
+    if (S.rng() > 0.4) S.blinkers.push(S.glow(S.GLOW.red, x + driftX + (S.rng() - 0.5) * w * 0.5, y + ah, z + driftZ, 2.2, 2.2, 0.85));
   }
   // One street-facing banner on the near face of the base. The old second
   // banner shared this corner; rng() stays so the rest of the city does not move.
   if (depth <= 1) {
-    S.addNeonSign(x + face * w0 * 0.18, 13.2 + (tintIdx % 3) * 1.6, z + d0 / 2 + 0.7, tintIdx + depth);
+    S.addNeonSign(x + driftX + face * w0 * 0.18, 13.2 + (tintIdx % 3) * 1.6, z + driftZ + d0 / 2 + 0.7, tintIdx + depth);
     S.rng();
   }
   // rooftop + mid billboards
   if (depth <= 1 || S.rng() > 0.4) {
-    S.addBillboard(x + face * (w0 / 2 + 0.3), y * 0.7, z, face > 0 ? Math.PI / 2 : -Math.PI / 2, tintIdx, 9 + S.rng() * 4, 5 + S.rng() * 2);
+    S.addBillboard(x + driftX + face * (w0 / 2 + 0.3), y * 0.7, z + driftZ, face > 0 ? Math.PI / 2 : -Math.PI / 2, tintIdx, 9 + S.rng() * 4, 5 + S.rng() * 2);
   }
-  if (S.rng() > 0.5) S.addBillboard(x, y + 2, z + d0 / 2 + 0.4, 0, tintIdx + 1, 8, 4.5);
+  if (S.rng() > 0.5) S.addBillboard(x + driftX, y + 2, z + driftZ + d0 / 2 + 0.4, 0, tintIdx + 1, 8, 4.5);
   // tiny window sparkle sprites
   for (let i = 0; i < 6; i++) {
-    S.glow(S.rng() > 0.5 ? S.GLOW.cyan : S.GLOW.mag, x + (S.rng() - 0.5) * w0, 5 + S.rng() * h * 0.8, z + d0 / 2 + 0.3, 1.2, 1.2, 0.35);
+    S.glow(S.rng() > 0.5 ? S.GLOW.cyan : S.GLOW.mag, x + driftX + (S.rng() - 0.5) * w0, 5 + S.rng() * h * 0.8, z + driftZ + d0 / 2 + 0.3, 1.2, 1.2, 0.35);
   }
   return { x, z, h: y + crownH, w: w0, d: d0, topY: y, depth };
 }
@@ -1698,12 +1713,17 @@ S.dressLane = function dressLane(lane) {
       const p = pts[i];
       const nx = p.px * (p.side || 1), nz = p.pz * (p.side || 1);
       const x = p.x + nx * 1.15, z = p.z + nz * 1.15;
-      if (!open(x, z) || planterCount >= 18) continue;
+      if (!open(x, z) || planterCount >= 22) continue;
       const yaw = Math.atan2(p.tx, p.tz);
       addDetail(detailBox, planterMat, x, 0.34, z, 1.35, 0.58, 0.78, yaw);
       addDetail(detailBox, soilMat, x, 0.64, z, 1.18, 0.06, 0.62, yaw);
       addDetail(detailCyl, woodMat, x, 1.12, z, 0.72, 0.95, 0.72, yaw);
-      addDetail(detailSphere, leafMats[planterCount % leafMats.length], x, 1.95, z, 1.15, 1.25, 1.05, yaw);
+      const crown = leafMats[planterCount % leafMats.length];
+      const crownAlt = leafMats[(planterCount + 1) % leafMats.length];
+      // Three overlapping low-poly crowns read as a small street tree at a distance.
+      addDetail(detailSphere, crown, x, 2.02, z, 0.94, 1.02, 0.88, yaw);
+      addDetail(detailSphere, crownAlt, x - 0.34, 1.78, z + 0.08, 0.66, 0.76, 0.68, yaw);
+      addDetail(detailSphere, crownAlt, x + 0.32, 1.83, z - 0.10, 0.68, 0.72, 0.68, yaw);
       planterCount++;
     }
     for (let i = 42; i < pts.length; i += 67) {
@@ -1743,8 +1763,9 @@ S.dressLane = function dressLane(lane) {
   let crossingCount = 0;
   const crossingMat = new S.THREE.MeshBasicMaterial({ color: 0xdce5ee, toneMapped: false });
   for (const pts of runs) {
-    if (pts.length < 70 || crossingCount >= 4) continue;
-    const p = pts[Math.floor(pts.length * 0.18)];
+    if (pts.length < 70 || crossingCount >= 6) continue;
+    const fraction = crossingCount % 2 ? 0.82 : 0.18;
+    const p = pts[Math.floor(pts.length * fraction)];
     if (Math.hypot(p.x, p.z) < 20) continue;
     const yaw = Math.atan2(p.tx, p.tz);
     for (let k = -3; k <= 3; k++) {
@@ -1815,7 +1836,21 @@ S.dressLane = function dressLane(lane) {
         const yaw = Math.atan2(p.tx, p.tz);
         addDetail(detailCyl, steelMat, x, 1.45, z, 0.12, 2.9, 0.12, yaw);
         addDetail(detailBox, signFaceMat, x, 2.55, z, 1.45, 0.55, 0.12, yaw);
-        addDetail(detailBox, neonCyan, x, 2.55, z + 0.075, 0.92, 0.035, 0.025, yaw);
+        addDetail(detailBox, neonCyan, x + p.tx * 0.075, 2.55, z + p.tz * 0.075, 0.92, 0.035, 0.025, yaw);
+        const names = ['AI CITY', 'CENTRAL', 'TECH QUARTER', 'CIVIC HUB', 'NORTH LOOP'];
+        const labelCanvas = document.createElement('canvas');
+        labelCanvas.width = 512; labelCanvas.height = 160;
+        const labelCtx = labelCanvas.getContext('2d');
+        labelCtx.fillStyle = '#07131b'; labelCtx.fillRect(0, 0, 512, 160);
+        labelCtx.strokeStyle = '#39f3ff'; labelCtx.lineWidth = 8; labelCtx.strokeRect(8, 8, 496, 144);
+        labelCtx.fillStyle = '#bdefff'; labelCtx.font = '700 52px sans-serif';
+        labelCtx.textAlign = 'center'; labelCtx.textBaseline = 'middle';
+        labelCtx.fillText(names[wayfindingSigns % names.length], 256, 82, 460);
+        const labelTex = new S.THREE.CanvasTexture(labelCanvas);
+        labelTex.colorSpace = S.THREE.SRGBColorSpace;
+        const labelMesh = new S.THREE.Mesh(new S.THREE.PlaneGeometry(1.16, 0.36), new S.THREE.MeshBasicMaterial({ map: labelTex, transparent: true, toneMapped: false }));
+        labelMesh.position.set(x + p.tx * 0.083, 2.55, z + p.tz * 0.083); labelMesh.rotation.y = yaw;
+        labelMesh.castShadow = false; labelMesh.receiveShadow = false; streetDetail.add(labelMesh);
         wayfindingSigns++;
       }
     }
@@ -2309,7 +2344,7 @@ S.dressCityFacades = function dressCityFacades(city) {
       if (shop && !f.shopAnchor) f.shopAnchor = { x: hp.x, y: hp.y, z: hp.z };
       const oxs = shop ? [0] : [-0.76, 0.04, 0.84];
       oxs.forEach(ox => {
-        if (windows.length > 1500) return;
+        if (windows.length > 1800) return;
         const lit = (i + rows + Math.round(ox * 2)) % 5 !== 0;
         windows.push({
           x: hp.x + dir.x * 0.14 + tx * ox, y: hp.y + (shop ? 0.2 : 0.08), z: hp.z + dir.z * 0.14 + tz * ox,
@@ -2358,7 +2393,7 @@ S.dressCityFacades = function dressCityFacades(city) {
     f.rows = rows;
     // Ground-floor storefront kit: anchored to the sampled wall plane, not guessed building bounds.
     // This keeps entrances and illuminated fascia aligned to irregular GLB facades.
-    if (f.shopAnchor && shopSigns.length < 54) {
+    if (f.shopAnchor && shopSigns.length < 68) {
       const a = f.shopAnchor;
       const tangent = { x: -dir.z, z: dir.x };
       const side = (i % 2) ? 1 : -1;
