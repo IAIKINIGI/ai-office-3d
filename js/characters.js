@@ -362,6 +362,45 @@ S.makeOfficePerson = function makeOfficePerson(id) {
   rig.add(head);
   const hair = S.quietMesh(S.hairGeo(look.hairKind), hairM);
   head.add(hair);
+  // v31 concept-led tailoring pass: distinct silhouettes for the three approved
+  // adult redesign targets. All additions are opt-in and do not touch protected bots.
+  if (look.v31Style) {
+    const v31Metal = S.M(look.v31Style.metal, { roughness: 0.28, metalness: 0.78 });
+    const v31Piping = S.E(look.v31Style.accent, 0.34);
+    // Tailored front panels create the longer open-coat silhouette shown in the
+    // approved Hazel and Hannah concept, while Hailey2 keeps a cropped blazer.
+    if (look.v31Style.coatLength === 'long') {
+      const tails = S.quietMesh(S.mergeGeos([
+        S.placed(S.boxG(0.092, 0.43, 0.025), -0.105, -0.20, 0.105, 0, 0, -0.035),
+        S.placed(S.boxG(0.092, 0.43, 0.025),  0.105, -0.20, 0.105, 0, 0,  0.035),
+      ]), suit);
+      torso.add(tails);
+      for (const side of [-1, 1]) {
+        const edge = S.quietMesh(S.boxG(0.008, 0.40, 0.009), v31Piping);
+        edge.position.set(side * 0.15, -0.20, 0.123);
+        torso.add(edge);
+      }
+    }
+    // Fine lapel edging, cuff bars and a proper double-button tailored front.
+    for (const side of [-1, 1]) {
+      const lapelEdge = S.quietMesh(S.boxG(0.008, 0.25, 0.009), v31Metal);
+      lapelEdge.position.set(side * 0.047, 0.405, 0.169);
+      lapelEdge.rotation.z = side * -0.24;
+      torso.add(lapelEdge);
+      const cuff = S.quietMesh(S.boxG(0.075, 0.018, 0.012), v31Metal);
+      cuff.position.set(side * 0.19, -0.02, 0.015);
+      torso.add(cuff);
+    }
+    for (const y of [0.30, 0.22]) {
+      const button = S.quietMesh(new S.THREE.SphereGeometry(0.010, 10, 8), v31Metal);
+      button.position.set(-0.025, y, 0.181);
+      torso.add(button);
+    }
+    const buckle = S.quietMesh(new S.THREE.TorusGeometry(0.027, 0.005, 6, 12), v31Metal);
+    buckle.position.set(0, 0.105, 0.17);
+    torso.add(buckle);
+  }
+
   if (look.signature) {
     const clipM = S.M(look.signature.metal, { roughness: 0.28, metalness: 0.78 });
     const clip = S.quietMesh(new S.THREE.TorusGeometry(0.025, 0.006, 6, 12), clipM);
@@ -2750,9 +2789,9 @@ S.LOOKS = {
   mandy:      { suit: 0x8a2460, shirt: 0x2a1022, trim: 0x9af0ff, hair: 0x3a2428, skin: 0xe0b090, hairKind: 'bob', jacket: 'blazer', shoulder: 0.9, head: [0.92, 1.02, 0.97], cyber: 'ear', trousers: 0x140c12 },
   hailey:     { suit: 0x1a4a5c, shirt: 0xd5e4ea, trim: 0x3ec8e0, hair: 0x4a3020, skin: 0xc98868, hairKind: 'pony', jacket: 'blazer', shoulder: 0.98, head: [0.96, 1.04, 0.95], cyber: 'ring', trousers: 0x12161c },
   holly:      { suit: 0x24344e, shirt: 0xd8dde6, trim: 0xb7c6dc, hair: 0x121216, skin: 0xd8b098, hairKind: 'pixie', jacket: 'blazer', shoulder: 0.92, head: [0.9, 1.0, 0.94], cyber: 'ring', trousers: 0x10141a },
-  hazel:      { suit: 0x63384f, shirt: 0xf4e5e9, trim: 0xf3a9c7, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', bust: 1.18, trousers: 0x1a1218, signature: { metal: 0xc99b75, accent: 0xf3a9c7, hairGem: true } },
-  hailey2:    { suit: 0x71364e, shirt: 0xf8f1e8, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', bust: 1.18, trousers: 0x241820, signature: { metal: 0xd4b16e, accent: 0xe8c27a, hairGem: true } },
-  hannah:     { suit: 0x244e49, shirt: 0xeaf4ef, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', bust: 1.18, trousers: 0x14201c, signature: { metal: 0x8ccdc2, accent: 0x7dffe0, hairGem: false } },
+  hazel:      { suit: 0x63384f, shirt: 0xf4e5e9, trim: 0xf3a9c7, hair: 0x6a4030, skin: 0xe0b898, hairKind: 'sweep', jacket: 'coat', shoulder: 0.96, head: [0.98, 1.05, 0.98], cyber: 'ear', bust: 1.18, trousers: 0x1a1218, signature: { metal: 0xc99b75, accent: 0xf3a9c7, hairGem: true }, v31Style: { metal: 0xc99b75, accent: 0xf3a9c7, coatLength: 'long' } },
+  hailey2:    { suit: 0x71364e, shirt: 0xf8f1e8, trim: 0xe8c27a, hair: 0x2a1a14, skin: 0xd8a888, hairKind: 'bob', jacket: 'blazer', shoulder: 0.94, head: [0.94, 1.02, 0.96], cyber: 'ear', bust: 1.18, trousers: 0x241820, signature: { metal: 0xd4b16e, accent: 0xe8c27a, hairGem: true }, v31Style: { metal: 0xd4b16e, accent: 0xe8c27a, coatLength: 'short' } },
+  hannah:     { suit: 0x244e49, shirt: 0xeaf4ef, trim: 0x7dffe0, hair: 0x3a2418, skin: 0xe4c0a4, hairKind: 'bun', jacket: 'coat', shoulder: 0.9, head: [0.93, 1.03, 0.95], cyber: 'visor', bust: 1.18, trousers: 0x14201c, signature: { metal: 0x8ccdc2, accent: 0x7dffe0, hairGem: false }, v31Style: { metal: 0x8ccdc2, accent: 0x7dffe0, coatLength: 'long' } },
   penny:      { suit: 0x16365e, shirt: 0xd5e2f2, trim: 0x4bb3f2, hair: 0x10141c, skin: 0xd0a080, hairKind: 'bun', jacket: 'coat', shoulder: 1.0, head: [0.97, 1.06, 0.95], cyber: 'visor', trousers: 0x101820 },
   routinizer: { suit: 0x1c4034, shirt: 0xd7e6dc, trim: 0x39ff14, hair: 0x101410, skin: 0xc09070, hairKind: 'undercut', jacket: 'utility', shoulder: 1.08, head: [1.02, 1.04, 0.98], cyber: 'ring', tie: 0x102018, trousers: 0x101614 },
   crypto:     { suit: 0x143028, shirt: 0xd4e6d4, trim: 0x39ff14, hair: 0x14301c, skin: 0xc8a080, hairKind: 'spike', jacket: 'utility', shoulder: 0.98, head: [0.95, 1.03, 0.96], cyber: 'cheek', trousers: 0x101814 },

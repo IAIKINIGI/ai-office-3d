@@ -2976,9 +2976,14 @@ S.glow(S.GLOW.mag, -20, 22, 4, 8, 5, 0.18);
 
 
 // ---- rain ----
+// Performance default: keep rain disabled. The former effect animated 10,000
+// point particles plus 800 line segments every frame, even when users did not
+// request weather. Set window.__AI_OFFICE_RAIN = true before initCitySky() to
+// opt in on capable devices.
 S.rain = null;
-
-{ const g = new S.THREE.BufferGeometry(); const a = [];
+window.__rainLines = null;
+if (window.__AI_OFFICE_RAIN === true) {
+  const g = new S.THREE.BufferGeometry(); const a = [];
   for (let i = 0; i < 10000; i++) a.push((Math.random() - 0.5) * 100, Math.random() * 100, (Math.random() - 0.5) * 80);
   g.setAttribute('position', new S.THREE.Float32BufferAttribute(a, 3));
   S.rain = new S.THREE.Points(g, new S.THREE.PointsMaterial({ color: 0xa8d4ff, size: 0.045, transparent: true, opacity: 0.4, depthWrite: false, sizeAttenuation: true }));

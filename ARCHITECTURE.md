@@ -65,3 +65,10 @@ Facade raycasts in `dressCityFacades` run a few milliseconds per frame instead o
 
 - Hazel, Hailey2 and Hannah `LOOKS` entries gain `bust: 1.18`, signature tailoring colours, and small suit/shirt/trim colour refinements. Bust and signature meshes are built only when those look fields are set.
 - Holly, Hailey, Mandy, Penny and every male character keep their main `LOOKS` entries. Idle head/arm secondary motion, GLB clip cross-fade, queued proof/Penny loading, and the frame-rate-independent foot-contact settle from the v30.3 package are not in this tree. Those paths still use the main behavior.
+
+
+## v31.1 selective tailoring and rain default
+
+- Hazel, Hailey2 and Hannah gain opt-in `v31Style` garment detailing: metallic lapel edging, cuff bars, double-button detailing and a waist buckle. Hazel and Hannah also get long open-coat front panels with illuminated edge piping. Hailey2 keeps the shorter blazer. These meshes are built only when `look.v31Style` is set.
+- Rain stays off unless `window.__AI_OFFICE_RAIN === true` before `initCitySky()`.
+- The shared v31 package paths — idle head/arm secondary motion, GLB clip cross-fade, queued proof/Penny loading, and frame-rate-independent foot-contact settling — are not in this tree. Holly, Hailey, Mandy, Penny and every male character still use the main behavior.
